@@ -1,0 +1,7 @@
+.godot/
+/android/
+*.apk
+*.aab
+
+scripts.zip
+sandbox.exe

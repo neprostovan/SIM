@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="24" fill="#10204a"/>
+  <rect x="0" y="104" width="128" height="24" fill="#1b2f66"/>
+  <rect x="0" y="104" width="128" height="4" fill="#3d5aa8"/>
+  <!-- motion streaks -->
+  <rect x="30" y="8" width="5" height="20" rx="2.5" fill="#ff5a5f" opacity="0.35"/>
+  <rect x="94" y="14" width="5" height="18" rx="2.5" fill="#4cc9f0" opacity="0.35"/>
+  <!-- red cube, tilted -->
+  <g transform="rotate(-14 38 40)">
+    <rect x="16" y="22" width="44" height="44" rx="6" fill="#ff5a5f"/>
+    <rect x="16" y="22" width="44" height="12" rx="6" fill="#ff8a8e"/>
+  </g>
+  <!-- yellow cube, tilted -->
+  <g transform="rotate(16 90 52)">
+    <rect x="68" y="30" width="42" height="42" rx="6" fill="#ffd23f"/>
+    <rect x="68" y="30" width="42" height="11" rx="6" fill="#ffe27a"/>
+  </g>
+  <!-- cyan ball -->
+  <circle cx="62" cy="88" r="20" fill="#4cc9f0"/>
+  <ellipse cx="55" cy="80" rx="7" ry="5" fill="#bdeeff" opacity="0.8"/>
+</svg>
