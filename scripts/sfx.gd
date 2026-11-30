@@ -153,6 +153,13 @@ func _ready() -> void:
 		streams[shot[0]] = [vars, vars]
 	streams["shot_rocket"] = _single(_to_wav(_gen_rocket()))
 	streams["sand"] = _single(_to_wav(_gen_sand()))
+	# пиротехника (pyro.gd, garlic.gd): щелчок чесночка — три варианта, чтобы горсть не звучала «пулемётом»
+	var snaps: Array[AudioStream] = []
+	for v in VARIANTS:
+		snaps.append(_to_wav(_gen_snap()))
+	streams["snap"] = [snaps, snaps]
+	streams["firecracker"] = _single(_to_wav(_gen_firecracker()))
+	streams["fuse"] = _single(_to_wav(_gen_fuse()))
 	# действия игрока и попадания: по три варианта, чтобы повторы не звучали одинаково
 	for name: String in ["glass", "step", "land", "impact", "tool", "delete", "freeze"]:
 		if _use_samples(name):
@@ -899,6 +906,55 @@ func _gen_sand() -> PackedFloat32Array:
 		var hp := lp - prev # без низов — «сухой» шелест
 		prev = lp
 		a[i] = hp * minf(t * 10.0, 1.0) * (1.0 - t)
+	return a
+
+
+## Чесночок: очень короткий сухой щелчок (белый шум без низов, ~25 мс) с «бумажным» призвуком.
+func _gen_snap() -> PackedFloat32Array:
+	var a := _buf(0.06)
+	var lp := 0.0
+	var off := _rng.randi() & (NZ_SIZE - 1)
+	var e := 1.0
+	var es := exp(-_rng.randf_range(140.0, 190.0) / RATE)
+	for i in a.size():
+		var nz := _nz[(i + off) & (NZ_SIZE - 1)]
+		lp += (nz - lp) * 0.35
+		a[i] = (nz - lp) * 1.6 * e
+		e *= es
+	_add_partial(a, _rng.randf_range(1800.0, 2600.0), 0.25, 120.0, 0.0)
+	return a
+
+
+## Петарда: резкий хлопок — яркий шум с быстрым спадом, «тело» ~120 Гц и короткий хвост.
+func _gen_firecracker() -> PackedFloat32Array:
+	var a := _buf(0.35)
+	var lp := 0.0
+	var off := _rng.randi() & (NZ_SIZE - 1)
+	var e := 1.0
+	var es := exp(-30.0 / RATE)
+	for i in a.size():
+		lp += (_nz[(i + off) & (NZ_SIZE - 1)] - lp) * 0.55
+		a[i] = lp * 1.8 * e
+		e *= es
+	_add_partial(a, 120.0, 0.9, 18.0, 0.0)
+	_add_partial(a, 260.0, 0.4, 30.0, 0.5)
+	return a
+
+
+## Фитиль: шипение с потрескиванием, 0.8 с.
+func _gen_fuse() -> PackedFloat32Array:
+	var a := _buf(0.8)
+	var lp := 0.0
+	var prev := 0.0
+	var off := _rng.randi() & (NZ_SIZE - 1)
+	for i in a.size():
+		var t := float(i) / a.size()
+		var nz := _nz[(i + off) & (NZ_SIZE - 1)]
+		lp += (nz - lp) * 0.7
+		var hp := lp - prev
+		prev = lp
+		var crack := 3.0 if _rng.randf() < 0.0015 else 1.0
+		a[i] = hp * 0.6 * crack * minf(t * 20.0, 1.0) * (1.0 - t)
 	return a
 
 

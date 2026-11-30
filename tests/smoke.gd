@@ -157,6 +157,43 @@ func _run() -> void:
 	bombs[0].explode()
 	await _frames(240)
 
+	_step("пиротехника и пчёлы")
+	main.clear_all()
+	await _frames(5)
+	main.spawn("garlic", Vector3(4, 0.2, 4))
+	await _frames(90)
+	var garlic_n: int = _census().get("garlic", 0)
+	main.spawn("firecracker", Vector3(4.2, 0.2, 4))
+	main.spawn("firework", Vector3(-4, 0.2, 4))
+	await _frames(260) # петарда хлопает рядом — чесночки должны хлопнуть цепочкой
+	print("[smoke] чесночков до петарды: ", garlic_n, ", после: ", _census().get("garlic", 0))
+	if garlic_n == 0 or _census().get("garlic", 0) >= garlic_n:
+		push_error("smoke: чесночки не хлопнули от петарды")
+	if _census().has("firecracker") or _census().has("firework"):
+		push_error("smoke: петарда/салют не сработали")
+	var spin: RigidBody3D = main.spawn("spinner", Vector3(-6, 0.2, 6))
+	var spin_top := 0.0
+	for i in 240: # фитиль 1.5 с + 3.5 с горения
+		await _frames(1)
+		if is_instance_valid(spin):
+			spin_top = maxf(spin_top, spin.global_position.y)
+	print("[smoke] пчёлка (салют) поднялась до ", snappedf(spin_top, 0.1), " м, жива: ", is_instance_valid(spin))
+	if spin_top < 1.0:
+		push_error("smoke: пчёлка не взлетела")
+	await _frames(480)
+	if is_instance_valid(spin) and spin.is_in_group("props"):
+		push_error("smoke: огарок пчёлки не исчез")
+	player.global_position = Vector3(0, 0.1, -3)
+	var hp0: float = player.get("hp") if "hp" in player else 0.0
+	main.spawn("bees", Vector3(0, 0.3, -5))
+	print("[smoke] после роя: ", _census())
+	await _frames(360)
+	print("[smoke] пчёл: ", _census().get("bees", 0), ", здоровье игрока ", hp0, " → ", player.get("hp"))
+	main.spawn("bomb", Vector3(0, 0.3, -4))
+	await _frames(240)
+	main.clear_all()
+	await _frames(5)
+
 	_step("связи для проверки сохранения")
 	var la: RigidBody3D = main.spawn("box", Vector3(10, 0.2, -10))
 	var lb: RigidBody3D = main.spawn("box", Vector3(10.4, 0.2, -10))

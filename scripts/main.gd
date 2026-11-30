@@ -23,6 +23,8 @@ const Memes := preload("res://scripts/memes.gd")
 const Cloth := preload("res://scripts/cloth.gd")
 const Power := preload("res://scripts/power.gd")
 const Sand := preload("res://scripts/sand.gd")
+const Garlic := preload("res://scripts/garlic.gd")
+const Bee := preload("res://scripts/bee.gd")
 const Net := preload("res://scripts/net.gd")
 const GRID_SHADER := """
 shader_type spatial;
@@ -236,7 +238,7 @@ func spawn(kind: String, pos: Vector3, rot: Basis = Basis(), record := true) -> 
 		return null
 	var list := get_tree().get_nodes_in_group("props")
 	# составные конструкции добавляют сразу несколько тел — освобождаем место под все
-	var need: int = {"ragdoll": 11, "seesaw": 2, "sand": Sand.count()}.get(kind, 1)
+	var need: int = {"ragdoll": 11, "seesaw": 2, "sand": Sand.count(), "garlic": Garlic.count(), "bees": Bee.count()}.get(kind, 1)
 	if list.size() + need > max_props:
 		# сначала вытесняем обломки (осколки, доски ломких ящиков — они и так скоро исчезнут),
 		# и только потом старые предметы: иначе пачка взорванных ящиков стирала кегли и стену
@@ -257,8 +259,10 @@ func spawn(kind: String, pos: Vector3, rot: Basis = Basis(), record := true) -> 
 		i += 1
 	# наземные конструкции ставим только с поворотом вокруг вертикали
 	# (в XR rot — наклонённый базис контроллера: опора качелей/вентилятор ушли бы в пол)
-	if kind in ["ragdoll", "car", "seesaw", "fan", "control_panel", "tv", "monitor"]:
+	if kind in ["ragdoll", "car", "seesaw", "fan", "control_panel", "tv", "monitor", "firework", "spinner", "ramp", "trampoline", "cone", "anvil"]:
 		rot = _yaw_only(rot)
+	if kind in ["ramp", "trampoline"]:
+		pos = _ground_below(pos)
 	sfx.play("spawn", pos, 0.5)
 	fx.burst("spawn", pos, Vector3.UP, 0.5)
 	var bodies: Array = []
@@ -277,6 +281,17 @@ func spawn(kind: String, pos: Vector3, rot: Basis = Basis(), record := true) -> 
 			bodies = [Contraptions.super_balloon(props_root, pos)]
 		"seesaw":
 			bodies = Contraptions.seesaw(props_root, _ground_below(pos), rot)
+		"garlic":
+			var snaps := Garlic.pour(props_root, pos + Vector3.UP * 0.1)
+			sfx.play("sand", pos, 0.5)
+			if record:
+				history.record_spawned(snaps)
+			return snaps[0]
+		"bees":
+			var bees := Bee.swarm(props_root, pos)
+			if record:
+				history.record_spawned(bees)
+			return bees[0]
 		"sand":
 			var grains := Sand.pour(props_root, pos + Vector3.UP * 0.1)
 			sfx.play("sand", pos, 0.8)

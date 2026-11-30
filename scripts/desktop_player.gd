@@ -6,6 +6,7 @@ const ArPhone := preload("res://scripts/ar_phone.gd")
 const PhoneVR := preload("res://scripts/phone_vr.gd")
 const Tools := preload("res://scripts/tools.gd")
 const Weapons := preload("res://scripts/weapons.gd")
+const Builder := preload("res://scripts/builder.gd")
 
 const SPEED := 4.5
 const SPRINT := 8.0
@@ -52,7 +53,14 @@ var _gaze_dir := Vector3.FORWARD
 var _hl_mesh: MeshInstance3D
 var _hl_mat: StandardMaterial3D
 
-## Режим стройки (B): «призрак» предмета на сетке, E ставит его замороженным.
+## Режим стройки (B): мастерская машин из блоков (builder.gd); B / «В путь» — собрать и сесть.
+var builder: Node3D
+var my_vehicle: VehicleBody3D ## последняя собранная машина: при новом входе в мастерскую убирается
+var _chase := false ## камера сзади машины
+var boost_held := false ## сенсорная кнопка «Ускор.» (ПК — Shift)
+const CHASE_CAM := Vector3(0, 2.4, 5.5) ## камера за машиной, пока сидим на ядре
+
+## Старый режим «призрака» предметов (place_ghost) остался для совместимости.
 const GRID := 0.25
 const GHOST_OK := Color(0.2, 1.0, 0.35, 0.4)
 const GHOST_BAD := Color(1.0, 0.2, 0.2, 0.4)
@@ -82,6 +90,19 @@ var _ghost_steps := 0 ## поворот призрака шагами по 90°
 var _ghost_valid := false
 
 
+## Окно потеряло фокус (Alt+Tab, свернули, другое окно сверху), закрывается или игру выключают —
+## сразу отпускаем мышь: иначе Windows может оставить курсор запертым в прямоугольнике окна.
+## Вернуться — щелчок по окну игры (захват снова включает _unhandled_input).
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_WM_CLOSE_REQUEST, \
+				NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_EXIT_TREE:
+			fire_held = false
+			_rotating = false
+			if Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
 func _ready() -> void:
 	add_to_group("player")
 	var col := CollisionShape3D.new()
@@ -107,7 +128,7 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if touch_mode:
+	if touch_mode or build_mode: # в мастерской ввод ловит builder.gd
 		return
 	if vr != null:
 		# в VR обычный ввод выключен: тап/клик и выход ловит phone_vr.gd, мышь на ПК — только взгляд
@@ -233,7 +254,8 @@ func _physics_process(delta: float) -> void:
 	if vr != null:
 		_update_gaze(delta / Engine.time_scale) # таймер взгляда — в реальном времени
 	if build_mode:
-		_update_ghost()
+		velocity = Vector3.ZERO
+		return
 	weapons.show_tool(tools.tool)
 	if fire_held:
 		if not tools.is_weapon() or (not touch_mode and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
@@ -576,8 +598,15 @@ func stand_up() -> void:
 		riding.set("occupied", false)
 		inherit = riding.linear_velocity
 		global_position = riding.global_position + Vector3.UP * 0.6
+	if is_instance_valid(riding) and riding.has_method("drive"):
+		riding.drive(0.0, 0.0, false)
 	riding = null
 	_col.disabled = false
+	if _chase: # выходим из машины — взгляд снова от глаз, ровно
+		_chase = false
+		camera.rotation.x = 0.0
+	camera.position = Vector3(0, 1.6, 0)
+	weapons.visible = true
 	velocity = inherit # спрыгнули с летящей ракеты — летим по инерции
 
 
@@ -594,6 +623,21 @@ func _ride(keys: bool) -> void:
 		return
 	# глаза ~1.1 м над сиденьем: тело опускаем на 0.5 м (камера стоит на 1.6 м)
 	global_position = riding.call("rider_point") + Vector3.DOWN * 0.5
+	if riding.has_method("drive"): # машина из мастерской: WASD / стик рулят, камера — сзади
+		var inp := touch_move
+		if keys:
+			if Input.is_physical_key_pressed(KEY_W): inp.y += 1
+			if Input.is_physical_key_pressed(KEY_S): inp.y -= 1
+			if Input.is_physical_key_pressed(KEY_D): inp.x += 1
+			if Input.is_physical_key_pressed(KEY_A): inp.x -= 1
+		riding.drive(inp.x, inp.y, boost_held or (keys and Input.is_physical_key_pressed(KEY_SHIFT)))
+		# камера летает вокруг машины: мышь/свайп по вертикали поднимает её, а не задирает в небо
+		if not _chase:
+			_chase = true
+			weapons.visible = false
+			camera.rotation.x = -0.3
+		camera.position = Vector3(0, CHASE_CAM.y * 0.5, 0) + Basis(Vector3.RIGHT, camera.rotation.x) * Vector3(0, 0, CHASE_CAM.z)
+		camera.position.y = maxf(camera.position.y, 0.3)
 	velocity = Vector3.ZERO
 
 
@@ -811,13 +855,59 @@ func change_ar_height(delta_m: float) -> void:
 
 # --- Режим стройки ---
 
-func toggle_build_mode() -> void:
-	build_mode = not build_mode
-	if build_mode:
-		_ghost_valid = false
-	elif _ghost:
-		_ghost.visible = false
-	sandbox.status_changed.emit("Режим стройки: %s" % ("вкл" if build_mode else "выкл"))
+func toggle_build_mode(launch := true) -> void:
+	if not build_mode:
+		if vr != null or ar != null:
+			sandbox.status_changed.emit("Мастерская — без AR/VR")
+			return
+		release()
+		stand_up()
+		tools.cancel()
+		fire_held = false
+		# прошлая машина уходит в мастерскую (как разборка): строим на её месте
+		var at := Transform3D(Basis(Vector3.UP, atan2(-_flat_forward().x, -_flat_forward().z)), _floor_ahead(4.0))
+		if is_instance_valid(my_vehicle) and my_vehicle.is_inside_tree():
+			at = Transform3D(Basis(Vector3.UP, my_vehicle.global_rotation.y), Vector3(my_vehicle.global_position.x, 0.0, my_vehicle.global_position.z))
+			for it: Variant in my_vehicle.get_meta("items", []): # приваренные предметы — тоже в мастерскую
+				if is_instance_valid(it):
+					(it as Node).remove_from_group("props")
+					(it as Node).queue_free()
+			my_vehicle.remove_from_group("props")
+			my_vehicle.queue_free()
+		my_vehicle = null
+		at.origin.y = _ground_y(at.origin)
+		build_mode = true
+		builder = Builder.new()
+		builder.setup(self, sandbox, at, touch_mode)
+		sandbox.add_child(builder)
+		sandbox.status_changed.emit("Мастерская: строим машину")
+		return
+	build_mode = false
+	var v: VehicleBody3D = builder.launch() if launch and is_instance_valid(builder) else null
+	if is_instance_valid(builder):
+		builder.save()
+		builder.queue_free()
+	builder = null
+	camera.current = true
+	if not touch_mode:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if v:
+		my_vehicle = v
+		global_position = v.global_position + Vector3.UP
+		sit(v)
+		sandbox.status_changed.emit("В путь! W/S — газ, A/D — руль, Shift — ускорители, Пробел — выйти")
+	else:
+		sandbox.status_changed.emit("Мастерская закрыта")
+
+
+## Высота пола под точкой (луч вниз по миру), иначе 0.
+func _ground_y(p: Vector3) -> float:
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 3.0, p + Vector3.DOWN * 5.0)
+	q.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty() or (hit["collider"] as Node).is_in_group("props"):
+		return 0.0
+	return (hit["position"] as Vector3).y
 
 
 ## Ставит предмет на место призрака; frozen — заморозить (F по-прежнему размораживает).

@@ -205,7 +205,7 @@ func _bullet_hit(hit: Dictionary, dir: Vector3, dmg: float, impulse: float) -> v
 	var body := col as RigidBody3D
 	if body == null:
 		return
-	if body.has_method("smash"): # стекло, бутылка, ломкий ящик
+	if body.has_method("smash") and body.get_meta("smashable", true): # стекло, бутылка, ломкий ящик, арбуз
 		body.smash()
 		return
 	if body.has_method("explode") and "fuse" in body: # бомба, светошумовая — детонируют от пули

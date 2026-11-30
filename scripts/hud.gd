@@ -122,8 +122,9 @@ func _process(_delta: float) -> void:
 		_cross.add_theme_color_override("font_color", CROSS_AIM if on_prop else CROSS_IDLE)
 	var bm = _player.get("build_mode")
 	var building: bool = bm is bool and bm
-	if _build.visible != building:
-		_build.visible = building
+	# в мастерской (builder.gd) свои подсказки и курсор: старые надписи и прицел прячем
+	if visible == building: # в мастерской всё своё (builder.gd), HUD прячем целиком
+		visible = not building
 	var tools = _player.get("tools")
 	if tools != null:
 		var t := "Инструмент: " + str(tools.tool_name())

@@ -17,7 +17,12 @@ const Meshes := preload("res://scripts/meshes.gd")
 
 ## "super_balloon" и всё после "thruster" — составные конструкции/особые штуки (их создаёт main.gd).
 const Sand := preload("res://scripts/sand.gd")
-const KINDS: Array[String] = ["box", "ball", "cylinder", "plank", "bouncy", "heavy", "bomb", "crate", "bottle", "pane", "thruster", "seat", "super_balloon", "ragdoll", "car", "balloon", "seesaw", "fan", "sheet", "battery", "switch", "lamp", "control_panel", "tv", "monitor", "camera", "radio", "flashbang", "knight_kit", "sand"]
+const Garlic := preload("res://scripts/garlic.gd")
+const PYRO := preload("res://scripts/pyro.gd")
+const Bee := preload("res://scripts/bee.gd")
+const EXTRA := preload("res://scripts/extra_props.gd")
+const BACTERIA := preload("res://scripts/bacteria.gd")
+const KINDS: Array[String] = ["box", "ball", "cylinder", "plank", "bouncy", "heavy", "bomb", "crate", "bottle", "pane", "thruster", "seat", "super_balloon", "ragdoll", "car", "balloon", "seesaw", "fan", "sheet", "battery", "switch", "lamp", "control_panel", "tv", "monitor", "camera", "radio", "flashbang", "firecracker", "firework", "spinner", "garlic", "knight_kit", "sand", "bees", "ramp", "trampoline", "cone", "barrel", "tire", "brick", "watermelon", "anvil", "bacteria"]
 const NAMES := {
 	"box": "Ящик",
 	"ball": "Мяч",
@@ -50,6 +55,20 @@ const NAMES := {
 	"monitor": "Монитор",
 	"camera": "Камера",
 	"sand": "Песок",
+	"firecracker": "Петарда",
+	"firework": "Салют",
+	"spinner": "Пчёлка (салют)",
+	"garlic": "Чесночки",
+	"bees": "Пчёлы",
+	"ramp": "Трамплин",
+	"trampoline": "Батут",
+	"cone": "Конус",
+	"barrel": "Бочка с топливом",
+	"tire": "Покрышка",
+	"brick": "Кирпич",
+	"watermelon": "Арбуз",
+	"anvil": "Наковальня",
+	"bacteria": "Бактерия (босс)",
 }
 ## Звук удара для sfx.gd; всё, чего нет в списке, — "wood".
 const SOUNDS := {"ball": "ball", "bouncy": "bouncy", "heavy": "metal", "bomb": "metal"}
@@ -160,6 +179,45 @@ static func spawn(parent: Node, kind: String, pos: Vector3, basis: Basis = Basis
 			gs.attach(glass, "metal") # звонкий удар (отдельного звука стекла нет)
 		return glass
 
+	if kind == "garlic":
+		return Garlic.grain(parent, pos) # один чесночок (горсть сыплет main.spawn через Garlic.pour)
+	if kind == "bees":
+		return Bee.spawn_one(parent, pos) # одна пчела (рой — main.spawn через Bee.swarm)
+	if kind == "bacteria": # босс (bacteria.gd): один на сцене, появляется не вплотную к игроку
+		var tree := parent.get_tree()
+		if tree.get_first_node_in_group("boss") != null:
+			return null
+		var at := pos
+		var pl = tree.get_first_node_in_group("player")
+		if pl is Node3D:
+			var from: Vector3 = (pl as Node3D).global_position
+			var d := at - from
+			d.y = 0.0
+			if d.length() < 10.0:
+				at = from + (d.normalized() if d.length() > 0.1 else Vector3.FORWARD) * 12.0
+		at.y = 0.05
+		var bac: RigidBody3D = BACTERIA.new()
+		bac.position = at
+		parent.add_child(bac)
+		return bac
+	if kind in EXTRA.KINDS: # трамплин, батут, конус, бочка, покрышка, кирпич, арбуз, наковальня
+		var ex: RigidBody3D = EXTRA.new()
+		ex.setup(kind)
+		ex.transform = Transform3D(basis, pos)
+		parent.add_child(ex)
+		var exs = parent.get_tree().get_first_node_in_group("sfx")
+		if exs:
+			exs.attach(ex, {"tire": "bouncy", "cone": "ball", "ramp": "wood", "brick": "wood"}.get(kind, "metal"))
+		return ex
+	if kind in ["firecracker", "firework", "spinner"]: # пиротехника (pyro.gd)
+		var py: RigidBody3D = PYRO.new()
+		py.setup(kind)
+		py.transform = Transform3D(basis, pos)
+		parent.add_child(py)
+		var pys = parent.get_tree().get_first_node_in_group("sfx")
+		if pys:
+			pys.attach(py, "wood")
+		return py
 	if kind == "sand":
 		return Sand.grain(parent, pos) # одно зерно (порцию сыплет main.spawn через Sand.pour)
 	if not MATERIAL.has(kind):

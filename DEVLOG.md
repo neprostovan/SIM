@@ -176,3 +176,11 @@
 - Официальный сервер на ivica-studio.ru: Docker из `server/` (`server/docker-compose.official.yml`: контейнер `psxr-official`, 24565/UDP, лимит 0,7 ядра и 700 МБ — на машине 1 ядро, рядом сайт). На хостинге: `~/sandbox-server`; обновление — новый `sandbox.pck` той же версии и `docker compose up -d --build`.
 - `net.gd`: в `OFFICIAL` — «★ OFFICIAL — Physics Sandbox XR (ivica-studio.ru)». Метка официальной сборки «Physics Sandbox XR <версия> · OFFICIAL»: `hud.gd` (справа внизу), `touch_hud.gd` (сверху по центру); exe: ProductName «Physics Sandbox XR OFFICIAL», версия 1.4.1.0.
 - `tests/net_light.gd`: адрес сервера через `-- --addr=хост`. Проверка: smoke ПК/сенсор — OK; бот через интернет на ivica-studio.ru — подключился, мир пришёл, LIGHT OK.
+
+## 1.5–1.6 (2026-11-30)
+- Пиротехника: чесночки (garlic.gd, хлопают от удара/шага/взрыва), петарда, салют, пчёлка-салют (pyro.gd). Живые пчёлы (bee.gd) — рой жалит игрока.
+- Мастерская (B / «Мастерская»): машины из блоков по сетке — builder.gd (чертёж, камера вокруг, палитра),
+  vehicle_parts.gd (детали), vehicle.gd (VehicleBody3D: газ/руль/тормоз, ускорители, крылья, фары, отрыв деталей при ударе).
+  Чертёж — user://vehicle_blueprint.json; машина сохраняется как конструкция "vehicle".
+- Новые предметы (extra_props.gd): трамплин, батут, конус, бочка с топливом, покрышка, кирпич, арбуз, наковальня.
+- Тесты: tests/vehicle_test.gd (машина и новые предметы), tests/shots.gd (снимки экрана).

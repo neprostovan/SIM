@@ -10,6 +10,7 @@ extends RefCounted
 ##   простыня:        {"contraption": "sheet", "origin"} — только место, складки не сохраняются
 ## Формат одного предмета — item_to_dict / item_from_dict (их же использует history.gd для отмены):
 ##   обычный предмет: {"kind", "transform", "linear_velocity", "angular_velocity", "freeze", "color"?}
+##   машина мастерской: {"contraption": "vehicle", "origin", "blueprint": чертёж vehicle_parts.gd}
 ##   конструкция:     {"contraption": имя, "origin": transform, "color"? (машинка), "pose"? (манекен:
 ##                    transform частей)} — пересоздаётся целиком.
 
@@ -18,6 +19,7 @@ const Contraptions := preload("res://scripts/contraptions.gd")
 const Fan := preload("res://scripts/fan.gd")
 const Tools := preload("res://scripts/tools.gd")
 const Cloth := preload("res://scripts/cloth.gd")
+const Vehicle := preload("res://scripts/vehicle.gd")
 
 const PATH_FMT := "user://sandbox_slot_%d.json"
 const VERSION := 1
@@ -178,6 +180,8 @@ static func item_to_dict(node: Variant) -> Dictionary:
 		# у остальных конструкций материалы фиксированные или общие (shared_material) — их не трогаем
 		if cname == "car":
 			_store_color(citem, n3)
+		elif cname == "vehicle": # машина из мастерской: чертёж (уже без оторванных деталей)
+			citem["blueprint"] = n3.get_meta("blueprint", [])
 		elif cname == "ragdoll":
 			var pose := Contraptions.ragdoll_pose(n3)
 			if not pose.is_empty():
@@ -254,6 +258,11 @@ static func item_from_dict(parent: Node, d: Variant) -> Array:
 			"seesaw": made = Contraptions.seesaw(parent, o.origin, o.basis)
 			"fan": made = [Fan.create(parent, o.origin, o.basis)]
 			"sheet": return [Cloth.sheet(parent, o.origin)]
+			"vehicle":
+				var bp: Variant = item.get("blueprint", [])
+				if typeof(bp) != TYPE_ARRAY:
+					return []
+				made = [Vehicle.create(parent, o, bp)]
 			_: return []
 		if str(item["contraption"]) == "car" and not made.is_empty():
 			_apply_color(item, made[0] as Node)

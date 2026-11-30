@@ -21,6 +21,7 @@ const TITLES := {
 	"sigma_cat_laugh.mp3": "Сигма-кот",
 	"credits_song_bossfight_remix.mp3": "Credits Song for My Death (Bossfight Remix)",
 	"mortsup.mp3": "MortSup",
+	"7weeksAND3days.mp3": "7 weeks & 3 days",
 	"lucky-lucky.mp3": "Повезло-повезло",
 	"we-were-attacked.mp3": "На нас напали!",
 	"from-screw-bass-bossted.mp3": "От винта (bass boosted)",

@@ -28,6 +28,7 @@ var player: FlatPlayer
 var _buttons: Array[TouchScreenButton] = []
 var _main: Array[TouchScreenButton] = []
 var _more: Array[TouchScreenButton] = []
+var _boost_btn: TouchScreenButton
 var _ar_btns: Array[TouchScreenButton] = []
 var _more_open := false
 var _more_toggle: TouchScreenButton
@@ -108,6 +109,10 @@ func _ready() -> void:
 	_add_button(_main, "Толкнуть", player.push, MAIN_SIZE, 24)
 	_add_button(_main, "Прыжок", player.jump, MAIN_SIZE, 24)
 	_jump_btn = _buttons.back()
+	# ускорители машины из мастерской — держать (видна, только пока сидим в машине)
+	_add_button(_main, "Ускор.", func() -> void: player.boost_held = true, MAIN_SIZE, 24)
+	_boost_btn = _buttons.back()
+	_boost_btn.released.connect(func() -> void: player.boost_held = false)
 
 	# --- только в AR (рядом с основной панелью) ---
 	_add_button(_ar_btns, "Пол ниже", func() -> void: player.change_ar_height(0.1), AR_SIZE)
@@ -128,6 +133,10 @@ func _ready() -> void:
 	_toggle_label = _add_button(solo, "☰ Ещё", _toggle_more, TOGGLE_SIZE, 22)
 	_more_toggle = _buttons.back()
 
+	_add_button(_more, "Мастерская", func() -> void:
+		_more_open = false
+		player.toggle_build_mode()
+	, MORE_SIZE)
 	_add_button(_more, "Стена", player.build_wall, MORE_SIZE)
 	_add_button(_more, "Домино", player.build_dominoes, MORE_SIZE)
 	_add_button(_more, "Заморозить", player.toggle_freeze, MORE_SIZE)
@@ -153,7 +162,10 @@ func _ready() -> void:
 	player.vr_changed.connect(_on_vr_changed)
 
 	if player.sandbox.has_signal("status_changed"):
-		player.sandbox.status_changed.connect(func(_t: String) -> void: _refresh_kind())
+		player.sandbox.status_changed.connect(func(_t: String) -> void:
+			_refresh_kind()
+			_update_visibility()
+			_layout())
 	_refresh_kind()
 	_refresh_dynamic()
 	_update_visibility()
@@ -379,7 +391,7 @@ func _add_button(group: Array[TouchScreenButton], text: String, action: Callable
 
 
 func _update_visibility() -> void:
-	var vr_on := player.vr != null
+	var vr_on := player.vr != null or player.build_mode # в мастерской свои кнопки (builder.gd)
 	visible = not vr_on
 	var settings_open := is_instance_valid(_settings_panel) and _settings_panel.visible
 	# TouchScreenButton ловит касания и в скрытом слое — прячем кнопки явно
@@ -389,6 +401,13 @@ func _update_visibility() -> void:
 		return
 	var ar_on := player.ar != null
 	_jump_btn.visible = not ar_on
+	var in_car: bool = is_instance_valid(player.riding) and player.riding.has_method("drive")
+	_boost_btn.visible = in_car
+	if in_car: # в машине нужны только «Прыжок» (выйти) и «Ускор.»: столбец влезает в низкий экран
+		for mb in _main:
+			mb.visible = mb == _jump_btn or mb == _boost_btn
+	else:
+		player.boost_held = false
 	for b in _ar_btns:
 		b.visible = ar_on
 	for b in _more:
