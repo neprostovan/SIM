@@ -81,6 +81,16 @@ func _ready() -> void:
 	_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_fps.visible = false
 
+	# метка официальной сборки: «Physics Sandbox XR 1.4 · OFFICIAL» справа внизу, полупрозрачная
+	var badge := _make_label(official_badge(), 14)
+	badge.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	badge.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	badge.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	badge.position += Vector2(-12, -8)
+	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.modulate.a = 0.55
+
 	# «Показывать подсказки» из settings.gd: при старте и при изменении
 	var s = get_tree().get_first_node_in_group("settings")
 	if s:
@@ -179,6 +189,11 @@ func _show_toast(text: String) -> void:
 	_toast_tween = create_tween()
 	_toast_tween.tween_interval(0.9)
 	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.6)
+
+
+## Текст метки официальной сборки (версия — из project.godot, application/config/version).
+static func official_badge() -> String:
+	return "Physics Sandbox XR %s · OFFICIAL" % str(ProjectSettings.get_setting("application/config/version", ""))
 
 
 func _make_label(text: String, size: int) -> Label:

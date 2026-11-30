@@ -1,0 +1,19 @@
+# Официальный сервер Physics Sandbox XR на ivica-studio.ru (порт 24565/UDP).
+# Обновление: положить новый sandbox.pck (той же версии, что у игроков) и `docker compose up -d --build`.
+services:
+  sandbox-server:
+    build: .
+    container_name: psxr-official
+    restart: unless-stopped
+    environment:
+      SERVER_NAME: "OFFICIAL_ivica-studio.ru"
+      MAX_PLAYERS: "30"
+      PORT: "24565"
+    ports:
+      - "24565:24565/udp"
+    # на машине 1 ядро и 2 ГБ, рядом сайт — ограничиваем сервер игры
+    cpus: "0.7"
+    mem_limit: 700m
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }

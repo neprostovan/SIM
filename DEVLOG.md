@@ -171,3 +171,8 @@
 - `boss.gd`, `knight_kit.gd`, `breakable.gd`: воронёная сталь с латунью, светящиеся акценты на бит; доски и распорки ящиков. `contraptions.gd` и устройства: лак машинки, стёкла/фары/колпаки, манекен из ткани с деревянными шарнирами, лампа со стеклянной колбой, цвета побежалости сопла, оружие (сталь, орех, полимер, вспышка выстрела, пламя ракеты).
 - Звуки: 52 файла CC0 (~344 КБ) в `sounds/`, источники — `sounds/LICENSES.md` (OpenGameArt: Kenney «50 RPG sound effects», rubberduck, TinyWorlds). `sfx.gd`: сначала сэмплы (удары по материалам, стекло, шаги, приземление, попадания, выстрелы, взрывы + синтезированный низ), синтез — запасной вариант.
 - Проверка: `tests/smoke.gd` headless ПК и сенсор — SMOKE OK; запуск с окном на Intel UHD (Vulkan Mobile) — без ошибок шейдеров, 62 сэмпла загружены. Глазами и на слух НЕ проверено; телефон/шлем НЕ проверены.
+
+### 2026-11-30 — версия 1.4.1 OFFICIAL: официальный сервер
+- Официальный сервер на ivica-studio.ru: Docker из `server/` (`server/docker-compose.official.yml`: контейнер `psxr-official`, 24565/UDP, лимит 0,7 ядра и 700 МБ — на машине 1 ядро, рядом сайт). На хостинге: `~/sandbox-server`; обновление — новый `sandbox.pck` той же версии и `docker compose up -d --build`.
+- `net.gd`: в `OFFICIAL` — «★ OFFICIAL — Physics Sandbox XR (ivica-studio.ru)». Метка официальной сборки «Physics Sandbox XR <версия> · OFFICIAL»: `hud.gd` (справа внизу), `touch_hud.gd` (сверху по центру); exe: ProductName «Physics Sandbox XR OFFICIAL», версия 1.4.1.0.
+- `tests/net_light.gd`: адрес сервера через `-- --addr=хост`. Проверка: smoke ПК/сенсор — OK; бот через интернет на ivica-studio.ru — подключился, мир пришёл, LIGHT OK.

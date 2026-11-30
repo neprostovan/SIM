@@ -1,5 +1,5 @@
 extends SceneTree
-## Сетевой тест, «лёгкий» клиент: подключается к 127.0.0.1, ждёт мир, немного играет и выходит.
+## Сетевой тест, «лёгкий» клиент: подключается к 127.0.0.1 (или -- --addr=хост), ждёт мир, немного играет и выходит.
 ## Нужен, чтобы проверить сервер с большим числом игроков (запускается в нескольких копиях).
 
 func _initialize() -> void:
@@ -16,7 +16,13 @@ func _run() -> void:
 	await _frames(30)
 	var main := current_scene
 	main.net.player_name = "Бот %d" % (randi() % 1000)
-	main.net.join("127.0.0.1")
+	# адрес сервера: -- --addr=ivica-studio.ru (по умолчанию — эта же машина)
+	var addr := "127.0.0.1"
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--addr="):
+			addr = arg.trim_prefix("--addr=")
+	print("net light: подключение к ", addr)
+	main.net.join(addr)
 	var waited := 0
 	while not main.net.is_client() or main.net._nodes.size() < 20:
 		await _frames(10)

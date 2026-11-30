@@ -30,7 +30,9 @@ const DISCOVERY_PORT := 24566
 const MAX_PLAYERS := 30
 const CFG_PATH := "user://net.cfg"
 ## Постоянные серверы для списка в панели: [{"name": "…", "address": "host[:порт]"}]
-const OFFICIAL: Array[Dictionary] = []
+const OFFICIAL: Array[Dictionary] = [
+	{"name": "★ OFFICIAL — Physics Sandbox XR (ivica-studio.ru)", "address": "ivica-studio.ru"},
+]
 const CHUNK := 40 ## тел в одном пакете положений (8 чисел на тело — пакет меньше MTU)
 const REFRESH := 30 ## спящее тело пересылается раз в REFRESH отправок (страховка от потерь)
 

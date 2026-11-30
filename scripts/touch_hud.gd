@@ -80,6 +80,15 @@ func _ready() -> void:
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast.modulate.a = 0.0
 
+	# метка официальной сборки сверху по центру (справа — кнопки)
+	var badge := _make_text_label(12)
+	badge.text = preload("res://scripts/hud.gd").official_badge()
+	badge.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	badge.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	badge.offset_top = 4.0
+	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	badge.modulate.a = 0.55
+
 	_crosshair = _make_text_label(32)
 	_crosshair.text = "+"
 	_crosshair.size = Vector2(40, 40)
