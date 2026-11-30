@@ -445,7 +445,9 @@ func _process_camera(delta: float) -> void:
 	if _check_t <= 0.0:
 		_check_t = 0.5
 		var src := _find_camera()
-		if src != _cam_src:
+		# освобождённая камера сравнивается с null как равная — проверяем явно, иначе слот камеры
+		# (их всего два) остаётся занятым после её удаления
+		if src != _cam_src or (_cam_vp != null and not is_instance_valid(_cam_src)):
 			_cam_src = src
 			_release_camera()
 		if src == null:

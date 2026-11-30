@@ -8,6 +8,7 @@ const Meshes := preload("res://scripts/meshes.gd")
 
 const DUMMY_COLOR := Color(0.96, 0.78, 0.12) # жёлтый краш-тест-манекен
 const DUMMY_DARK := Color(0.15, 0.15, 0.17)
+const DUMMY_HEAD := Color(0.86, 0.66, 0.42) # голова — светлое дерево (как у шарнирного манекена)
 
 ## Повороты кадра джоинта (локально, относительно basis всей конструкции):
 ## у ConeTwist ось кручения — X кадра, у Hinge ось вращения — Z кадра.
@@ -35,9 +36,9 @@ static func ragdoll(parent: Node, pos: Vector3, basis: Basis) -> Array[RigidBody
 	var parts: Array[RigidBody3D] = []
 	var m := DUMMY_MASS
 
-	var pelvis := _part(parent, root, Vector3(0, 0.98, 0), _box(Vector3(0.32, 0.16, 0.18)), m * 0.19, DUMMY_COLOR)
-	var chest := _part(parent, root, Vector3(0, 1.25, 0), _box(Vector3(0.36, 0.34, 0.2)), m * 0.31, DUMMY_COLOR)
-	var head := _part(parent, root, Vector3(0, 1.53, 0), _sphere(0.1), m * 0.08, DUMMY_COLOR)
+	var pelvis := _dummy_part(parent, root, Vector3(0, 0.98, 0), _box(Vector3(0.32, 0.16, 0.18)), m * 0.19, DUMMY_COLOR)
+	var chest := _dummy_part(parent, root, Vector3(0, 1.25, 0), _box(Vector3(0.36, 0.34, 0.2)), m * 0.31, DUMMY_COLOR)
+	var head := _dummy_part(parent, root, Vector3(0, 1.53, 0), _sphere(0.1), m * 0.08, DUMMY_HEAD, true)
 	parts.append_array([pelvis, chest, head])
 
 	# поясница: небольшой изгиб/кручение; шея: конус 40°, поворот головы ±40°
@@ -45,12 +46,17 @@ static func ragdoll(parent: Node, pos: Vector3, basis: Basis) -> Array[RigidBody
 	_cone(head, chest, root, Vector3(0, 1.43, 0), 40.0, 40.0)
 
 	for side: float in [-1.0, 1.0]:
-		var upper := _part(parent, root, Vector3(side * 0.24, 1.24, 0), _capsule(0.05, 0.3), m * 0.029, DUMMY_COLOR)
+		var upper := _dummy_part(parent, root, Vector3(side * 0.24, 1.24, 0), _capsule(0.05, 0.3), m * 0.029, DUMMY_COLOR)
 		# предплечье с кистью: 0.72..1.08 — кончики пальцев на середине бедра
-		var fore := _part(parent, root, Vector3(side * 0.24, 0.90, 0), _capsule(0.045, 0.36), m * 0.021, DUMMY_DARK)
-		var thigh := _part(parent, root, Vector3(side * 0.09, 0.68, 0), _capsule(0.07, 0.44), m * 0.105, DUMMY_COLOR)
-		var shin := _part(parent, root, Vector3(side * 0.09, 0.23, 0), _capsule(0.055, 0.42), m * 0.055, DUMMY_DARK)
+		var fore := _dummy_part(parent, root, Vector3(side * 0.24, 0.90, 0), _capsule(0.045, 0.36), m * 0.021, DUMMY_DARK)
+		var thigh := _dummy_part(parent, root, Vector3(side * 0.09, 0.68, 0), _capsule(0.07, 0.44), m * 0.105, DUMMY_COLOR)
+		var shin := _dummy_part(parent, root, Vector3(side * 0.09, 0.23, 0), _capsule(0.055, 0.42), m * 0.055, DUMMY_DARK)
 		parts.append_array([upper, fore, thigh, shin])
+		# деревянные шарниры (только визуал, без коллизии): плечо и локоть — на плече, колено — на бедре
+		var joint_mat := _deco_mat("dummy_joint")
+		_add_deco(upper, Meshes.sphere(0.056, 12, 6), Vector3(0, 0.16, 0), joint_mat, Materials.RANGE_SMALL)
+		_add_deco(upper, Meshes.sphere(0.05, 12, 6), Vector3(0, -0.16, 0), joint_mat, Materials.RANGE_SMALL)
+		_add_deco(thigh, Meshes.sphere(0.064, 12, 6), Vector3(0, -0.23, 0), joint_mat, Materials.RANGE_SMALL)
 
 		# плечо: конус 90°, кручение ±30°
 		_cone(upper, chest, root, Vector3(side * 0.24, 1.40, 0), 90.0, 30.0)
@@ -135,12 +141,26 @@ static func car(parent: Node, pos: Vector3, basis: Basis) -> VehicleBody3D:
 	body.center_of_mass = Vector3(0, -0.1, 0)
 	body.continuous_cd = true
 
+	# свой материал (его красят tools/save_load), поверх краски — лак: блик clearcoat поверх
+	# цветного «металлика»; цвет по-прежнему задаёт albedo_color
 	var paint := Materials.material(Materials.PAINT, Color.from_hsv(randf(), 0.75, 0.95))
+	paint.metallic = 0.45
+	paint.roughness = 0.32
+	paint.clearcoat_enabled = true
+	paint.clearcoat = 0.8
+	paint.clearcoat_roughness = 0.12
 	_add_box(body, "Mesh", Vector3(0.44, 0.12, 0.9), Vector3.ZERO, paint)
 	_add_box(body, "Cabin", Vector3(0.36, 0.14, 0.4), Vector3(0, 0.13, -0.08), paint)
+	# стёкла — тёмный глянцевый пояс чуть больше кабины (только визуал, общий на все машинки)
+	_add_deco(body, _car_glass_mesh(), Vector3(0, 0.143, -0.08), _deco_mat("car_glass"), Materials.RANGE_MEDIUM)
+	# фары спереди (+Z шасси — ход машинки) и стоп-сигналы сзади
+	_add_deco(body, _car_light_mesh(), Vector3(0, 0.02, 0.452), _deco_mat("car_head"), Materials.RANGE_SMALL)
+	_add_deco(body, _car_light_mesh(), Vector3(0, 0.02, -0.452), _deco_mat("car_tail"), Materials.RANGE_SMALL)
 
-	var tyre := Materials.shared_material(Materials.RUBBER, DUMMY_DARK)
+	var tyre := _deco_mat("tyre")
+	var hub := _deco_mat("hub")
 	var cm := Meshes.cylinder(0.11, 0.11, 0.07, 12, 1) # один меш на все 4 колеса
+	var hm := Meshes.cylinder(0.062, 0.062, 0.074, 12, 1) # колпак: чуть шире шины, торцы видны с обеих сторон
 	for i in 4:
 		var front := i < 2
 		var side := -1.0 if i % 2 == 0 else 1.0
@@ -166,6 +186,13 @@ static func car(parent: Node, pos: Vector3, basis: Basis) -> VehicleBody3D:
 		wm.material_override = tyre
 		Materials.lod(wm, Materials.RANGE_MEDIUM)
 		wm.rotation = Vector3(0, 0, PI * 0.5)
+		# колпак — ребёнок меша шины (та же ось), тень не нужна: её отбрасывает шина
+		var hmi := MeshInstance3D.new()
+		hmi.layers = Materials.PROP_LAYERS
+		hmi.mesh = hm
+		hmi.material_override = hub
+		Materials.lod(hmi, Materials.RANGE_SMALL, false)
+		wm.add_child(hmi)
 		w.add_child(wm)
 		body.add_child(w)
 
@@ -226,6 +253,9 @@ static func balloon(parent: Node, pos: Vector3) -> RigidBody3D:
 
 	var mat := Materials.material(Materials.RUBBER, Color(0.9, 0.08, 0.1))
 	mat.roughness = 0.25 # надутый латекс блестит
+	mat.rim_enabled = true # мягкий ореол по краю, как у тонкой плёнки
+	mat.rim = 0.35
+	mat.rim_tint = 0.6
 	var mi := MeshInstance3D.new()
 	mi.layers = Materials.PROP_LAYERS
 	mi.name = "Mesh"
@@ -290,6 +320,9 @@ static func super_balloon(parent: Node, pos: Vector3) -> RigidBody3D:
 	var mat := Materials.material(Materials.PAINT, Color(1.0, 0.76, 0.18)) # золотая фольга
 	mat.metallic = 0.85
 	mat.roughness = 0.22
+	mat.clearcoat_enabled = true # плёнка поверх фольги: второй, более резкий блик
+	mat.clearcoat = 0.6
+	mat.clearcoat_roughness = 0.08
 	mat.emission_enabled = true # лёгкое свечение — видно издалека
 	mat.emission = Color(0.35, 0.22, 0.02)
 	mat.emission_energy_multiplier = 0.6
@@ -329,6 +362,7 @@ static func seesaw(parent: Node, pos: Vector3, basis: Basis) -> Array:
 	support.add_to_group("props")
 	Materials.setup_body(support, Materials.METAL)
 	var smat := Materials.material(Materials.METAL, Color(0.55, 0.57, 0.6))
+	smat.roughness = 0.75 # шлифованная сталь: шероховатость текстуры 0.25..0.6 -> ~0.2..0.45
 	_add_box(support, "Mesh", Vector3(0.15, 0.4, 0.5), Vector3.ZERO, smat)
 	support.transform = root * Transform3D(Basis(), Vector3(0, 0.2, 0))
 	parent.add_child(support)
@@ -336,7 +370,7 @@ static func seesaw(parent: Node, pos: Vector3, basis: Basis) -> Array:
 	# доска 2.4 x 0.06 x 0.35 м, дерево -> ~9 кг
 	var board := _part(parent, root, Vector3(0, 0.45, 0), _box(Vector3(2.4, 0.06, 0.35)), Materials.mass(Materials.WOOD, 2.4 * 0.06 * 0.35), Color(0.78, 0.56, 0.35), Materials.WOOD)
 	# ручки на концах
-	var hmat := Materials.shared_material(Materials.PAINT, Color(0.85, 0.2, 0.15))
+	var hmat := _deco_mat("seesaw_grip") # ручки — красные резиновые накладки
 	for x: float in [-0.95, 0.95]:
 		_add_box(board, "Handle", Vector3(0.04, 0.2, 0.3), Vector3(x, 0.13, 0), hmat)
 
@@ -382,6 +416,92 @@ static func _part(parent: Node, root: Transform3D, offset: Vector3, ms: Array, m
 	body.transform = root * Transform3D(Basis(), offset)
 	parent.add_child(body)
 	return body
+
+
+## Часть манекена: ткань (резина как основа, без металла, матовая) или дерево (голова).
+## Материал "Mesh" остаётся своим — его подсвечивают tools/xr_player и красит save_load.
+## Физматериал всё равно заменяет _dummy_physics(), масса задана явно — физика та же.
+static func _dummy_part(parent: Node, root: Transform3D, offset: Vector3, ms: Array, mass: float, color: Color, wood := false) -> RigidBody3D:
+	var b := _part(parent, root, offset, ms, mass, color, Materials.WOOD if wood else Materials.RUBBER)
+	var m := (b.get_node("Mesh") as MeshInstance3D).material_override as StandardMaterial3D
+	m.metallic = 0.0
+	m.roughness = 0.6 if wood else 0.9 # дерево — лакированное, ткань — совсем матовая
+	if wood:
+		m.clearcoat_enabled = true
+		m.clearcoat = 0.35
+		m.clearcoat_roughness = 0.35
+	return b
+
+
+## Общие материалы декоративных деталей (их никто не перекрашивает и не подсвечивает: это не "Mesh").
+## Свой кэш, а не Materials.shared_material: поля (лак, шероховатость) меняем после создания,
+## а общий материал из Materials могут взять другие предметы с тем же тинтом.
+static var _deco := {}
+
+
+static func _deco_mat(key: String) -> StandardMaterial3D:
+	if _deco.has(key):
+		return _deco[key]
+	var m: StandardMaterial3D
+	match key:
+		"tyre": # почти чёрная матовая резина
+			m = Materials.material(Materials.RUBBER, Color(0.07, 0.07, 0.075))
+			m.roughness = 0.92
+		"hub": # хромированный колпак
+			m = Materials.material(Materials.METAL, Color(0.82, 0.84, 0.88))
+			m.roughness = 0.45
+		"car_glass": # тонированное стекло: непрозрачное (дёшево), тёмное и гладкое
+			m = Materials.material(Materials.PLASTIC, Color(0.05, 0.07, 0.09))
+			m.metallic = 0.3
+			m.roughness = 0.05
+			m.metallic_specular = 0.8
+		"car_head": # фары: без освещения — всегда светлые
+			m = StandardMaterial3D.new()
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = Color(1.0, 0.96, 0.82)
+		"car_tail":
+			m = StandardMaterial3D.new()
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = Color(0.85, 0.06, 0.05)
+		"dummy_joint": # шарниры манекена — тёмное лакированное дерево
+			m = Materials.material(Materials.WOOD, Color(0.55, 0.36, 0.2))
+			m.roughness = 0.55
+		"seesaw_grip":
+			m = Materials.material(Materials.RUBBER, Color(0.8, 0.16, 0.12))
+			m.roughness = 0.8
+	_deco[key] = m
+	return m
+
+
+## Декоративный меш без коллизии (ребёнок тела, общий материал, без тени).
+static func _add_deco(body: Node3D, mesh: Mesh, offset: Vector3, mat: Material, lod_range: float) -> void:
+	var mi := MeshInstance3D.new()
+	mi.layers = Materials.PROP_LAYERS
+	mi.mesh = mesh
+	mi.material_override = mat
+	Materials.lod(mi, lod_range, false)
+	mi.position = offset
+	body.add_child(mi)
+
+
+static var _glass_mesh: BoxMesh
+static var _light_mesh: BoxMesh
+
+
+## Пояс стёкол: на 3 мм шире кабины с каждой стороны (без z-fighting), по высоте — верхняя часть кабины.
+static func _car_glass_mesh() -> BoxMesh:
+	if _glass_mesh == null:
+		_glass_mesh = BoxMesh.new()
+		_glass_mesh.size = Vector3(0.366, 0.075, 0.406)
+	return _glass_mesh
+
+
+## Полоса фар/стоп-сигналов на торце корпуса.
+static func _car_light_mesh() -> BoxMesh:
+	if _light_mesh == null:
+		_light_mesh = BoxMesh.new()
+		_light_mesh.size = Vector3(0.34, 0.03, 0.006)
+	return _light_mesh
 
 
 ## Пары [меш, форма] кэшируются по размеру: у всех манекенов/качелей части одинаковые,

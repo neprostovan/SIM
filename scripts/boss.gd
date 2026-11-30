@@ -149,6 +149,10 @@ func _init() -> void:
 
 func _ready() -> void:
 	_main = get_tree().current_scene
+	# новый бой — с полным здоровьем (иначе после победы на 5 HP следующий босс убивал одним ударом)
+	var fresh = get_tree().get_first_node_in_group("player")
+	if fresh and "hp" in fresh and "dead" in fresh and not fresh.dead:
+		fresh.hp = fresh.HP_MAX if "HP_MAX" in fresh else 100.0
 	_fx = get_tree().get_first_node_in_group("fx")
 	_sfx = get_tree().get_first_node_in_group("sfx")
 	var tp := _target_pos()
@@ -181,11 +185,21 @@ func _build_visual() -> void:
 	_visual = Node3D.new()
 	_visual.name = "Visual"
 	add_child(_visual)
-	_armor = Materials.material(Materials.METAL, Color(0.2, 0.21, 0.24))
+	# воронёная сталь: металл из Materials (текстура шероховатости — пятна/потёртости), чуть глаже
+	# шаблона, плюс лёгкий рим-свет — силуэт читается на тёмной арене без отражений/проб
+	_armor = Materials.material(Materials.METAL, Color(0.24, 0.25, 0.29))
+	_armor.roughness = 0.8 # множитель к текстуре: 0.2–0.48
+	_armor.metallic_specular = 0.6
+	_armor.rim_enabled = true
+	_armor.rim = 0.25
+	_armor.rim_tint = 0.6
 	_armor.emission_enabled = true # вспышка при уроне — яркостью, без пересборки шейдера
 	_armor.emission = Color.WHITE
 	_armor.emission_energy_multiplier = 0.0
-	_trim = Materials.material(Materials.METAL, Color(0.45, 0.36, 0.2))
+	# латунная отделка: светлее и глаже брони, чтобы детали отделялись от корпуса
+	_trim = Materials.material(Materials.METAL, Color(0.62, 0.47, 0.24))
+	_trim.roughness = 0.7
+	_trim.metallic_specular = 0.7
 	_trim.emission_enabled = true
 	_trim.emission = Color.WHITE
 	_trim.emission_energy_multiplier = 0.0
@@ -195,7 +209,10 @@ func _build_visual() -> void:
 	_eye_mat.emission_enabled = true
 	_eye_mat.emission = Color(1.0, 0.05, 0.02)
 	_eye_mat.emission_energy_multiplier = 3.0
-	_blade = Materials.material(Materials.METAL, Color(0.7, 0.72, 0.78))
+	_blade = Materials.material(Materials.METAL, Color(0.74, 0.76, 0.82))
+	_blade.roughness = 0.6 # полированный клинок
+	_blade.metallic_specular = 0.75
+	_blade.uv1_scale = Vector3(6.0, 1.0, 1.0) # шлифовочные риски вдоль клинка (он вытянут по v)
 	_blade.emission_enabled = true
 	_blade.emission = Color(1.0, 0.12, 0.05)
 	_blade.emission_energy_multiplier = 0.0
@@ -237,6 +254,12 @@ func _build_visual() -> void:
 	ac.shape = ab
 	_sword_area.add_child(ac)
 	_pivot.add_child(_sword_area)
+	# светящиеся акценты — материал глаз: он уже пульсирует на долю в _process, своих затрат в кадре нет.
+	# Добавлены последними в _visual: порядок частей, разлетающихся при смерти (первые 16), не меняется.
+	var core := _mesh(Meshes.sphere(0.045, 12, 6), Vector3(0, 1.56, -0.235), _eye_mat) # «сердце» на нагруднике
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var seam := _mesh(Meshes.rounded_box(Vector3(0.024, 0.02, 0.34)), Vector3(0, 2.326, 0), _eye_mat) # жила по верху гребня
+	seam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# круг-предупреждение на земле (прыжок-удар, дождь ящиков)
 	_ring_mat = StandardMaterial3D.new()
 	_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -665,6 +688,9 @@ func _restore_time() -> void:
 
 
 func _intro() -> void:
+	var intro_mm = get_tree().get_first_node_in_group("memes")
+	if intro_mm:
+		intro_mm.play("meat") # «Давай, мясо!»
 	_state = "intro"
 	_t = 0.0
 	_intro_active = true
@@ -791,6 +817,9 @@ func take_damage(amount: float, _from := Vector3.ZERO) -> void:
 
 func _enter_phase2() -> void:
 	phase = 2
+	var p2_mm = get_tree().get_first_node_in_group("memes")
+	if p2_mm:
+		p2_mm.play("serious") # «Настал серьёзный момент»
 	_eye_mat.emission_energy_multiplier = 9.0
 	_blade.emission_energy_multiplier = 2.0
 	_big_text("ЯРОСТЬ!", Color(1, 0.3, 0.1), 0.6)
@@ -962,7 +991,7 @@ func _physics_process(delta: float) -> void:
 					_fx.burst("sparks", global_position + Vector3.UP * 1.3, Vector3.UP, 0.7)
 				if _sfx:
 					_sfx.play("metal", global_position + Vector3.UP * 1.3, 0.7, 1.0)
-			if not _hit_player and dist < SPIN_RADIUS - 0.3:
+			if not _hit_player and dist < SPIN_RADIUS - 0.3 and absf(_player_center().y - global_position.y - 1.0) < 2.0:
 				_hit_player = true
 				_hurt_player(SPIN_DMG, dir * 7.0 + Vector3.UP * 3.0)
 			if _t > SPIN_TIME:
@@ -1071,7 +1100,9 @@ func _sword_hits() -> void:
 	var p = get_tree().get_first_node_in_group("player")
 	if p and p in _sword_area.get_overlapping_bodies():
 		in_area = true
-	if in_area or (flat.length() < SWING_RANGE and flat.normalized().dot(fwd) > 0.45):
+	# по высоте тоже: иначе меч доставал игрока на башне или в полёте, стоя прямо под ним
+	var near_y := absf(to.y - 1.0) < 2.0
+	if in_area or (near_y and flat.length() < SWING_RANGE and flat.normalized().dot(fwd) > 0.45):
 		_hit_player = true
 		_hurt_player(SWING_DMG, flat.normalized() * 7.0 + Vector3.UP * 3.0)
 		if _sfx:
@@ -1241,10 +1272,14 @@ func _die(text: String, fade_music: bool) -> void:
 		rb.apply_central_impulse((out * 4.0 + Vector3.UP * 3.0) * rb.mass)
 		if _sfx:
 			_sfx.attach(rb, "metal")
+		# по id, а не по ссылке: обломок могли удалить раньше («Очистить», лимит предметов),
+		# а освобождённый захват лямбды — ошибка в логе
+		var rb_id := rb.get_instance_id()
 		get_tree().create_timer(10.0).timeout.connect(func() -> void:
-			if is_instance_valid(rb):
-				rb.remove_from_group("props")
-				rb.queue_free())
+			var part := instance_from_id(rb_id) as Node
+			if part and not part.is_queued_for_deletion():
+				part.remove_from_group("props")
+				part.queue_free())
 		parts += 1
 	_visual.visible = false
 	freeze = true

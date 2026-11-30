@@ -44,13 +44,17 @@ extends RefCounted
 ## у него нет meta "kind" и он не RigidBody3D, поэтому save_load и остальные инструменты его не трогают.
 ## Гравипушке нужен источник луча: click(hit, ray_origin). Без него толкает вдоль -normal.
 
-enum { GRAB, WELD, ROPE, MOTOR, MAGNET, GRAVGUN, WIRE }
+enum { GRAB, WELD, ROPE, MOTOR, MAGNET, GRAVGUN, WIRE, PISTOL, AK47, SHOTGUN, SNIPER, BAZOOKA, GRENADE }
 
-const TOOL_NAMES: Array[String] = ["Хват", "Сварка", "Верёвка", "Мотор", "Магнит", "Гравипушка", "Провод"]
+## С PISTOL и дальше — оружие (weapons.gd): стреляет игрок, click() для него ничего не делает.
+const TOOL_NAMES: Array[String] = ["Хват", "Сварка", "Верёвка", "Мотор", "Магнит", "Гравипушка", "Провод",
+	"Пистолет", "АК-47", "Дробовик", "Снайперка", "Базука", "Гранатомёт"]
+const FIRST_WEAPON := PISTOL
 const MAGNET_META := "tool_magnet"
 const GRAVGUN_SPEED := 12.0 # м/с — прирост скорости для обычных предметов
 const GRAVGUN_MAX_IMPULSE := 60.0 # Н·с — потолок (гиря 30 кг получит ~2 м/с)
 const LINK_GROUP := "tool_links"
+const LINK_KIND := "tool_kind"
 const HIGHLIGHT_COLOR := Color(0.2, 0.9, 1.0)
 const HIGHLIGHT_ENERGY := 1.5
 const MOTOR_SPEED := 8.0 # рад/с
@@ -88,7 +92,26 @@ func cycle_tool(step := 1) -> String:
 			return "Инструмент: %s — клик ставит магнит, клик по магниту убирает" % tool_name()
 		GRAVGUN:
 			return "Инструмент: %s — клик по предмету отталкивает его" % tool_name()
+	if is_weapon():
+		return "Оружие: %s" % tool_name()
 	return "Инструмент: %s" % tool_name()
+
+
+func is_weapon() -> bool:
+	return tool >= FIRST_WEAPON
+
+
+## Следующее оружие по кругу; после последнего — снова «Хват» (оружие убрано).
+func cycle_weapon() -> String:
+	cancel()
+	if not is_weapon():
+		tool = FIRST_WEAPON
+	elif tool + 1 >= TOOL_NAMES.size():
+		tool = GRAB
+		return "Оружие убрано"
+	else:
+		tool += 1
+	return "Оружие: %s" % tool_name()
 
 
 func has_selection() -> bool:
@@ -131,13 +154,7 @@ func weld_click(hit: Dictionary) -> String:
 		return err
 	var a := _sel_body
 	var b := _prop_of(hit)
-	var j := Generic6DOFJoint3D.new()
-	# по умолчанию лимиты 0..0 — включаем их явно на всех осях
-	for flag in [Generic6DOFJoint3D.FLAG_ENABLE_LINEAR_LIMIT, Generic6DOFJoint3D.FLAG_ENABLE_ANGULAR_LIMIT]:
-		j.set_flag_x(flag, true)
-		j.set_flag_y(flag, true)
-		j.set_flag_z(flag, true)
-	_add_joint(j, a, b, Transform3D(Basis(), hit["position"]))
+	make_weld(a, b, Transform3D(Basis(), hit["position"]))
 	cancel()
 	return "Сварено" if b else "Приварено к миру"
 
@@ -151,20 +168,9 @@ func rope_click(hit: Dictionary) -> String:
 		return err
 	var a := _sel_body
 	var b := _prop_of(hit)
-	var rope := RopeLink.new()
-	rope.name = "Rope"
-	rope.a = a
-	rope.local_a = _sel_local_point
 	var pb: Vector3 = hit["position"]
-	if b:
-		rope.b = b
-		rope.local_b = b.to_local(pb)
-	else:
-		rope.to_world = true
-		rope.local_b = pb
-	rope.length = maxf(a.to_global(_sel_local_point).distance_to(pb), 0.05)
-	a.get_parent().add_child(rope, true)
-	_register(rope, a, b)
+	var rope := make_rope(a, b, _sel_local_point, b.to_local(pb) if b else pb,
+			maxf(a.to_global(_sel_local_point).distance_to(pb), 0.05))
 	cancel()
 	return "Верёвка %.1f м" % rope.length if b else "Верёвка к миру %.1f м" % rope.length
 
@@ -180,13 +186,9 @@ func motor_click(hit: Dictionary) -> String:
 	var a := _sel_body
 	var b := _prop_of(hit)
 	var axis := (a.global_basis.orthonormalized() * _sel_local_normal).normalized()
-	var j := HingeJoint3D.new()
-	j.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
-	j.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, motor_speed)
-	j.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, MOTOR_MAX_IMPULSE)
 	a.freeze = false
 	# ось шарнира — локальная Z джоинта
-	_add_joint(j, a, b, Transform3D(_basis_z(axis), a.global_position))
+	make_motor(a, b, Transform3D(_basis_z(axis), a.global_position), motor_speed)
 	cancel()
 	return "Мотор установлен" if b else "Мотор закреплён в мире"
 
@@ -211,15 +213,10 @@ func magnet_click(hit: Dictionary) -> String:
 	var n: Vector3 = (hit["normal"] as Vector3).normalized()
 	if n.length_squared() < 0.5:
 		n = Vector3.UP
-	var m := Magnet.new()
-	m.name = "Magnet"
-	m.add_to_group("props")
-	m.set_meta(MAGNET_META, true)
-	parent.add_child(m, true)
 	# локальная Y магнита — вдоль нормали; основание на поверхности
 	var up := Vector3.FORWARD if absf(n.dot(Vector3.FORWARD)) < 0.99 else Vector3.RIGHT
 	var x := up.cross(n).normalized()
-	m.global_transform = Transform3D(Basis(x, n, x.cross(n)), (hit["position"] as Vector3) + n * Magnet.HEIGHT * 0.5)
+	make_magnet(parent, Transform3D(Basis(x, n, x.cross(n)), (hit["position"] as Vector3) + n * Magnet.HEIGHT * 0.5))
 	return "Магнит установлен"
 
 
@@ -275,7 +272,7 @@ func unjoin(body: RigidBody3D) -> int:
 				found[w] = true
 		pw.remove_wires_of(body)
 	for n in body.get_tree().get_nodes_in_group(LINK_GROUP):
-		if n.get_meta("tool_a", null) == body or n.get_meta("tool_b", null) == body:
+		if n.get_meta("tool_a", false) == body or n.get_meta("tool_b", false) == body:
 			found[n] = true
 	# чужие джоинты (созданные не инструментом): соседи тела и дети соседних тел
 	# (у конструкций из contraptions.gd джоинт — ребёнок одного из своих тел)
@@ -309,6 +306,61 @@ func unjoin_click(hit: Dictionary) -> String:
 		return "Наведитесь на предмет"
 	var n := unjoin(b)
 	return "Связей снято: %d" % n if n > 0 else "У предмета нет связей"
+
+
+# --- Создание связей (общее для инструментов и загрузки сохранения) ---
+# Вид связи лежит в meta LINK_KIND ("weld" / "motor" / "rope") — по нему save_load.gd её сохраняет.
+
+## Сварка: жёсткий джоинт в точке xform (мировые координаты). b == null — к миру.
+static func make_weld(a: RigidBody3D, b: RigidBody3D, xform: Transform3D) -> Joint3D:
+	var j := Generic6DOFJoint3D.new()
+	# по умолчанию лимиты 0..0 — включаем их явно на всех осях
+	for flag in [Generic6DOFJoint3D.FLAG_ENABLE_LINEAR_LIMIT, Generic6DOFJoint3D.FLAG_ENABLE_ANGULAR_LIMIT]:
+		j.set_flag_x(flag, true)
+		j.set_flag_y(flag, true)
+		j.set_flag_z(flag, true)
+	j.set_meta(LINK_KIND, "weld")
+	_add_joint(j, a, b, xform)
+	return j
+
+
+## Мотор: шарнир с приводом, ось — локальная Z xform (мировые координаты). b == null — к миру.
+static func make_motor(a: RigidBody3D, b: RigidBody3D, xform: Transform3D, speed := MOTOR_SPEED) -> Joint3D:
+	var j := HingeJoint3D.new()
+	j.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
+	j.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, speed)
+	j.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, MOTOR_MAX_IMPULSE)
+	j.set_meta(LINK_KIND, "motor")
+	_add_joint(j, a, b, xform)
+	return j
+
+
+## Верёвка: local_a — точка на A (локальная); point_b — локальная точка на B, а при b == null —
+## точка в мировых координатах (верёвка к миру).
+static func make_rope(a: RigidBody3D, b: RigidBody3D, local_a: Vector3, point_b: Vector3, length: float) -> RopeLink:
+	var rope := RopeLink.new()
+	rope.name = "Rope"
+	rope.a = a
+	rope.local_a = local_a
+	rope.b = b
+	rope.to_world = b == null
+	rope.local_b = point_b
+	rope.length = maxf(length, 0.05)
+	rope.set_meta(LINK_KIND, "rope")
+	a.get_parent().add_child(rope, true)
+	_register(rope, a, b)
+	return rope
+
+
+## Магнит в мировом положении xform (локальная Y — от поверхности).
+static func make_magnet(parent: Node, xform: Transform3D) -> StaticBody3D:
+	var m := Magnet.new()
+	m.name = "Magnet"
+	m.add_to_group("props")
+	m.set_meta(MAGNET_META, true)
+	parent.add_child(m, true)
+	m.global_transform = xform
+	return m
 
 
 # --- Вспомогательное ---
@@ -347,7 +399,7 @@ func _check_second(hit: Dictionary) -> String:
 
 
 ## Джоинт кладём к родителю тела A; transform задаём ДО node_a/node_b — по нему считаются опорные точки.
-func _add_joint(j: Joint3D, a: RigidBody3D, b: RigidBody3D, xform: Transform3D) -> void:
+static func _add_joint(j: Joint3D, a: RigidBody3D, b: RigidBody3D, xform: Transform3D) -> void:
 	j.name = "ToolJoint"
 	a.get_parent().add_child(j, true)
 	j.global_transform = xform
@@ -357,9 +409,11 @@ func _add_joint(j: Joint3D, a: RigidBody3D, b: RigidBody3D, xform: Transform3D) 
 	_register(j, a, b)
 
 
-func _register(link: Node, a: RigidBody3D, b: RigidBody3D) -> void:
+static func _register(link: Node, a: RigidBody3D, b: RigidBody3D) -> void:
 	link.add_to_group(LINK_GROUP)
 	link.set_meta("tool_a", a)
+	# b == null (связь с миром) meta не создаёт — читать её только с непустым значением по умолчанию:
+	# get_meta("tool_b", null) на отсутствующем ключе пишет ошибку в лог
 	link.set_meta("tool_b", b)
 	# связь умирает вместе с любым из тел; если связь удалят раньше, Godot сам отключит сигнал
 	a.tree_exiting.connect(link.queue_free, CONNECT_ONE_SHOT)
@@ -418,6 +472,9 @@ class RopeLink extends MeshInstance3D:
 
 	func _ready() -> void:
 		top_level = true
+		# после игроков: Grab.drive задаёт скорость предмета в руке напрямую и стёр бы импульс верёвки —
+		# предмет на привязи уходил бы за рукой сколь угодно далеко
+		process_physics_priority = 100
 		var cm := CylinderMesh.new()
 		cm.top_radius = RADIUS
 		cm.bottom_radius = RADIUS

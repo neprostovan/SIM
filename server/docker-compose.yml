@@ -1,0 +1,12 @@
+# Выделенный сервер Physics Sandbox XR. Запуск: docker compose up -d --build
+# Игроки подключаются по адресу машины (порт 24565/UDP должен быть открыт в файрволе).
+services:
+  sandbox-server:
+    build: .
+    restart: unless-stopped
+    environment:
+      SERVER_NAME: "Physics_Sandbox_XR"   # пробелы пишите как _
+      MAX_PLAYERS: "30"
+      PORT: "24565"
+    ports:
+      - "24565:24565/udp"

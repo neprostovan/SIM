@@ -13,6 +13,8 @@ const MAX_LIGHTS := 8
 var _wires: Array[Wire] = []
 ## instance_id -> узел, которому в прошлый раз сказали set_powered(true)
 var _powered := {}
+## instance_id -> узел, который был в графе проводов при прошлом пересчёте
+var _seen := {}
 var _queued := false
 var _multi := {} # пульты в сети на прошлом пересчёте
 
@@ -161,6 +163,17 @@ func recompute() -> void:
 		if is_instance_valid(n) and n.has_method("set_powered"):
 			n.set_powered(false)
 	_powered = now
+	# у кого сняли последний провод (и тока не было): сообщаем, чтобы прибор перечитал своё состояние —
+	# радио без провода снова играет само
+	var seen := {}
+	for n in adj:
+		if n is Node:
+			seen[n.get_instance_id()] = n
+	for id in _seen:
+		var gone: Variant = _seen[id]
+		if not seen.has(id) and is_instance_valid(gone) and gone.has_method("set_powered"):
+			gone.set_powered(false)
+	_seen = seen
 	# пульты: какие порты под током (и тем, у кого провода сняли, — пусто)
 	for id in multi:
 		var m: Node = multi[id]

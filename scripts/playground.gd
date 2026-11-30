@@ -14,13 +14,21 @@ const CORAL := Color(0.86, 0.40, 0.36)
 const GRAY := Color(0.62, 0.63, 0.66)
 const CONCRETE := Color(0.62, 0.61, 0.58)
 
-## Типы поверхностей: краска (полуматовая), дерево (лак), бетон (матовый), металл.
-enum { PAINT, WOOD_FINISH, CONCRETE_FINISH, METAL }
+## Текстуры дерева/металла/камня берём у Materials (общие 256², уже в памяти ради предметов).
+const Materials := preload("res://scripts/materials.gd")
+
+## Типы поверхностей: краска (полуматовая), дерево (лак, волокна вдоль X), бетон (матовый),
+## металл (шлифовка вдоль Z), дорожка (глянцевый лак, волокна вдоль Z), стойка (волокна вдоль Y).
+enum { PAINT, WOOD_FINISH, CONCRETE_FINISH, METAL, LANE, POST }
 
 ## Кэш материалов: один материал на пару (цвет, тип).
 static var _mats: Dictionary = {}
-## Одна общая шумовая текстура (волокна дерева / пятна бетона), 128x128, без отдельных карт.
+## Одна общая шумовая текстура (пятна бетона / неровность краски), 128x128.
 static var _noise: NoiseTexture2D
+static var _soft_noise: NoiseTexture2D # тот же шум, слабее (для краски)
+## Карты нормалей только на ПК: на телефоне/Quest triplanar-нормаль — ещё 3 выборки на пиксель
+## на больших площадях площадки, а на маленьком экране её почти не видно.
+static var _hi := not OS.has_feature("mobile")
 
 
 ## Строит площадку и возвращает все статические тела (для decor).
@@ -52,56 +60,112 @@ static func _finish_for(color: Color) -> int:
 	return PAINT
 
 
-static func _noise_tex() -> NoiseTexture2D:
+## Шумовая текстура-множитель цвета: от lo до 1 (бетон 0.78 — заметные пятна, краска 0.93 — еле-еле).
+## Один FastNoiseLite на все, по текстуре 128² на каждый lo.
+static func _noise_tex(lo := 0.78) -> NoiseTexture2D:
 	if _noise == null:
 		var n := FastNoiseLite.new()
 		n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 		n.frequency = 0.03
 		n.fractal_octaves = 3
-		_noise = NoiseTexture2D.new()
-		_noise.width = 128
-		_noise.height = 128
-		_noise.seamless = true
-		_noise.noise = n
-		# узкий диапазон яркости: текстура лишь слегка модулирует цвет
-		var ramp := Gradient.new()
-		ramp.set_color(0, Color(0.78, 0.78, 0.78))
-		ramp.set_color(1, Color(1, 1, 1))
-		_noise.color_ramp = ramp
-	return _noise
+		_noise = _make_noise_tex(n, 0.78)
+	if is_equal_approx(lo, 0.78):
+		return _noise
+	if _soft_noise == null:
+		_soft_noise = _make_noise_tex(_noise.noise, lo)
+	return _soft_noise
 
 
+static func _make_noise_tex(n: FastNoiseLite, lo: float) -> NoiseTexture2D:
+	var t := NoiseTexture2D.new()
+	t.width = 128
+	t.height = 128
+	t.seamless = true
+	t.noise = n
+	# узкий диапазон яркости: текстура лишь слегка модулирует цвет
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(lo, lo, lo))
+	ramp.set_color(1, Color(1, 1, 1))
+	t.color_ramp = ramp
+	return t
+
+
+## Общий материал площадки по цвету (тип — по _finish_for). Для статичных коробок из main.
+static func surface(color: Color) -> StandardMaterial3D:
+	return _mat(color)
+
+
+## Материалы площадки. Все — triplanar (у BoxMesh UV-атлас растягивал бы текстуру на 15 м
+## дорожки), в локальных координатах меша: текстура «приклеена» к повёрнутым деталям
+## (трамплин, сегменты полупайпа). Масштаб uv1_scale = повторов на метр; ось с малым
+## масштабом — направление волокон. Текстуры общие с Materials, материалы — по одному на (цвет, тип).
 static func _mat(color: Color, finish := -1) -> StandardMaterial3D:
 	if finish < 0:
 		finish = _finish_for(color)
 	var key := "%s|%d" % [color.to_html(), finish]
 	var m: StandardMaterial3D = _mats.get(key)
 	if m == null:
-		m = StandardMaterial3D.new()
-		m.albedo_color = color
 		match finish:
-			WOOD_FINISH:
-				# лакированное дерево: волокна — шум, растянутый вдоль одной оси (triplanar)
-				m.roughness = 0.45
-				m.metallic_specular = 0.5
-				m.albedo_texture = _noise_tex()
-				m.uv1_triplanar = true
-				m.uv1_scale = Vector3(0.15, 1.6, 0.15)
+			WOOD_FINISH, LANE, POST:
+				# копия шаблона дерева Materials: полосатый albedo (кольца) + нормали волокон
+				m = Materials.material(Materials.WOOD, color)
+				if finish == LANE:
+					# лакированный клён дорожки: глянец, волокна вдоль Z (вдоль броска)
+					m.roughness = 0.28
+					m.metallic_specular = 0.6
+					m.uv1_scale = Vector3(1.4, 1.4, 0.12)
+				elif finish == POST:
+					# ножки/стойки: волокна вертикально
+					m.roughness = 0.6
+					m.metallic_specular = 0.45
+					m.uv1_scale = Vector3(1.4, 0.15, 1.4)
+				else:
+					# столешницы, стенка мишени, упор: доски вдоль X, матовый лак
+					m.roughness = 0.5
+					m.metallic_specular = 0.5
+					m.uv1_scale = Vector3(0.15, 1.2, 1.2)
+				m.normal_scale = 0.6
 			CONCRETE_FINISH:
+				# бетон: мягкие пятна (свой шум) + «заполнитель» — ячеистые нормали камня, слабо
+				m = StandardMaterial3D.new()
+				m.albedo_color = color
 				m.roughness = 0.93
 				m.metallic_specular = 0.35
 				m.albedo_texture = _noise_tex()
-				m.uv1_triplanar = true
+				m.normal_enabled = true
+				m.normal_texture = Materials.material(Materials.STONE, color).normal_texture
+				m.normal_scale = 0.35
+				m.uv1_scale = Vector3(0.5, 0.5, 0.5)
+				# мировые координаты: соседние бортики продолжают рисунок друг друга
 				m.uv1_world_triplanar = true
-				m.uv1_scale = Vector3(0.6, 0.6, 0.6)
 			METAL:
-				# оцинковка/алюминий: отражения из ReflectionProbe (или неба на телефоне)
+				# оцинковка/алюминий: шлифовка вдоль Z (жёлоб), пятна шероховатости 0.25..0.6;
+				# отражения из ReflectionProbe (или неба на телефоне)
+				m = Materials.material(Materials.METAL, color)
 				m.metallic = 0.85
-				m.roughness = 0.35
+				m.uv1_scale = Vector3(3.0, 3.0, 0.4)
+				m.normal_scale = 0.5
 			_:
-				# полуматовая краска по дереву/фанере
+				# полуматовая краска по фанере: еле заметная неровность тона + «апельсиновая корка»
+				# (нормали краски Materials); на телефоне — ровный цвет, как раньше
+				m = StandardMaterial3D.new()
+				m.albedo_color = color
 				m.roughness = 0.55
 				m.metallic_specular = 0.45
+				if _hi:
+					m.albedo_texture = _noise_tex(0.93)
+					m.normal_enabled = true
+					m.normal_texture = Materials.material(Materials.PAINT, color).normal_texture
+					m.normal_scale = 0.5
+					m.uv1_scale = Vector3(0.7, 0.7, 0.7)
+		if not _hi:
+			m.normal_enabled = false
+			m.normal_texture = null
+			if finish == METAL:
+				m.albedo_texture = null # тонкий жёлоб: хватит пятен шероховатости
+		if m.albedo_texture or m.normal_texture or m.roughness_texture:
+			m.uv1_triplanar = true
+			m.uv1_triplanar_sharpness = 4.0 # у коробок грани и так по осям — без размытых переходов
 		_mats[key] = m
 	return m
 
@@ -117,12 +181,12 @@ static func _body(main: Node3D, out: Array[StaticBody3D], pos: Vector3, rot_deg 
 
 
 ## Добавляет к телу коробку (меш + коллизия) в локальных координатах.
-static func _part(body: StaticBody3D, size: Vector3, pos: Vector3, rot_deg: Vector3, color: Color, collide := true) -> void:
+static func _part(body: StaticBody3D, size: Vector3, pos: Vector3, rot_deg: Vector3, color: Color, collide := true, finish := -1) -> void:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
 	mi.mesh = bm
-	mi.material_override = _mat(color)
+	mi.material_override = _mat(color, finish)
 	mi.position = pos
 	mi.rotation_degrees = rot_deg
 	body.add_child(mi)
@@ -136,10 +200,10 @@ static func _part(body: StaticBody3D, size: Vector3, pos: Vector3, rot_deg: Vect
 		body.add_child(col)
 
 
-## Отдельное тело из одной коробки.
-static func _box(main: Node3D, out: Array[StaticBody3D], size: Vector3, pos: Vector3, rot_deg: Vector3, color: Color) -> StaticBody3D:
+## Отдельное тело из одной коробки. finish < 0 — тип по цвету (_finish_for).
+static func _box(main: Node3D, out: Array[StaticBody3D], size: Vector3, pos: Vector3, rot_deg: Vector3, color: Color, finish := -1) -> StaticBody3D:
 	var body := _body(main, out, pos, rot_deg)
-	_part(body, size, Vector3.ZERO, Vector3.ZERO, color)
+	_part(body, size, Vector3.ZERO, Vector3.ZERO, color, true, finish)
 	return body
 
 
@@ -180,7 +244,7 @@ static func _build_ramp(main: Node3D, out: Array[StaticBody3D], pos: Vector3) ->
 static func _build_bowling(main: Node3D, out: Array[StaticBody3D], origin: Vector3) -> void:
 	var length := 15.6
 	var cz := origin.z - length * 0.5
-	_box(main, out, Vector3(1.0, 0.1, length), Vector3(origin.x, 0.05, cz), Vector3.ZERO, WOOD)
+	_box(main, out, Vector3(1.0, 0.1, length), Vector3(origin.x, 0.05, cz), Vector3.ZERO, WOOD, LANE)
 	for side in [-1.0, 1.0]:
 		# жёлоб (плоская тёмная полоса) и внешний бортик
 		_box(main, out, Vector3(0.3, 0.02, length), Vector3(origin.x + side * 0.65, 0.01, cz), Vector3.ZERO, GRAY)
@@ -211,7 +275,7 @@ static func _build_tower(main: Node3D, out: Array[StaticBody3D], pos: Vector3) -
 	_box(main, out, Vector3(size, 0.2, size), Vector3(pos.x, height - 0.1, pos.z), Vector3.ZERO, SKY)
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
-			_box(main, out, Vector3(0.25, height - 0.2, 0.25), Vector3(pos.x + sx * (half - 0.15), (height - 0.2) * 0.5, pos.z + sz * (half - 0.15)), Vector3.ZERO, DARK_WOOD)
+			_box(main, out, Vector3(0.25, height - 0.2, 0.25), Vector3(pos.x + sx * (half - 0.15), (height - 0.2) * 0.5, pos.z + sz * (half - 0.15)), Vector3.ZERO, DARK_WOOD, POST)
 	# бортики: сзади и по бокам целиком, спереди с проёмом под лестницу
 	var rail := 0.45
 	var ry := height + rail * 0.5
@@ -281,4 +345,4 @@ static func _build_table(main: Node3D, out: Array[StaticBody3D], pos: Vector3, s
 	var leg_h := size.y - top_t
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
-			_part(body, Vector3(leg, leg_h, leg), Vector3(sx * (size.x * 0.5 - leg), leg_h * 0.5, sz * (size.z * 0.5 - leg)), Vector3.ZERO, DARK_WOOD)
+			_part(body, Vector3(leg, leg_h, leg), Vector3(sx * (size.x * 0.5 - leg), leg_h * 0.5, sz * (size.z * 0.5 - leg)), Vector3.ZERO, DARK_WOOD, true, POST)

@@ -14,6 +14,15 @@ var occupied := false
 
 static var _seat_mesh: ArrayMesh
 static var _back_mesh: ArrayMesh
+static var _back_mat: StandardMaterial3D
+
+
+## Лак поверх дерева: волокна (albedo/normal из Materials) видны, сверху — гладкий блик clearcoat.
+static func _varnish(m: StandardMaterial3D) -> void:
+	m.roughness = 0.6
+	m.clearcoat_enabled = true
+	m.clearcoat = 0.45
+	m.clearcoat_roughness = 0.25
 
 
 func _init() -> void:
@@ -28,7 +37,10 @@ func _init() -> void:
 	mi.name = "Mesh"
 	mi.mesh = _seat_mesh
 	mi.layers = Materials.PROP_LAYERS
-	mi.material_override = Materials.material(Materials.WOOD, Color(0.62, 0.42, 0.25))
+	# сиденье — свой материал ("Mesh" подсвечивают и красят), дерево под лаком
+	var seat_mat := Materials.material(Materials.WOOD, Color(0.62, 0.42, 0.25))
+	_varnish(seat_mat)
+	mi.material_override = seat_mat
 	Materials.lod(mi, Materials.RANGE_MEDIUM)
 	add_child(mi)
 
@@ -36,7 +48,10 @@ func _init() -> void:
 	back.mesh = _back_mesh
 	back.layers = Materials.PROP_LAYERS
 	back.position = Vector3(0, (BACK.y + SEAT.y) * 0.5, (SEAT.z - BACK.z) * 0.5)
-	back.material_override = Materials.shared_material(Materials.WOOD, Color(0.55, 0.37, 0.22))
+	if _back_mat == null: # спинку никто не красит — один материал на все сиденья
+		_back_mat = Materials.material(Materials.WOOD, Color(0.55, 0.37, 0.22))
+		_varnish(_back_mat)
+	back.material_override = _back_mat
 	Materials.lod(back, Materials.RANGE_MEDIUM)
 	add_child(back)
 

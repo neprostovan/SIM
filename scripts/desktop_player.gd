@@ -5,6 +5,7 @@ const Grab := preload("res://scripts/grab.gd")
 const ArPhone := preload("res://scripts/ar_phone.gd")
 const PhoneVR := preload("res://scripts/phone_vr.gd")
 const Tools := preload("res://scripts/tools.gd")
+const Weapons := preload("res://scripts/weapons.gd")
 
 const SPEED := 4.5
 const SPRINT := 8.0
@@ -19,6 +20,10 @@ var held: RigidBody3D
 var hold_dist := 2.0
 var hold_rot := Basis()
 var tools := Tools.new()
+var weapons: Weapons
+var _air_speed := 0.0 ## скорость падения перед приземлением
+var _step_t := 0.6
+var fire_held := false ## спуск зажат (ЛКМ / кнопка): автомат стреляет, пока держат
 ## Предмет группы "props" под прицелом в пределах REACH (читает hud.gd).
 var aim_target: RigidBody3D
 var _rotating := false
@@ -93,6 +98,10 @@ func _ready() -> void:
 	add_child(camera)
 	camera.add_to_group("camera_shake") # тряска от взрывов (fx.gd); в AR/VR снимается
 	camera.current = true
+	weapons = Weapons.new()
+	weapons.name = "Weapons"
+	add_child(weapons)
+	weapons.set_view_parent(camera)
 	if not touch_mode:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -152,6 +161,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_MIDDLE:
 		_rotating = false
 	elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		fire_held = false
 		release()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var code: Key = event.physical_keycode
@@ -193,6 +203,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				sandbox.load_scene()
 			KEY_X:
 				cycle_tool()
+			KEY_N:
+				cycle_weapon()
+			KEY_M:
+				sandbox.net.toggle_panel()
 			KEY_C:
 				unjoin_target()
 			KEY_P:
@@ -220,19 +234,46 @@ func _physics_process(delta: float) -> void:
 		_update_gaze(delta / Engine.time_scale) # таймер взгляда — в реальном времени
 	if build_mode:
 		_update_ghost()
+	weapons.show_tool(tools.tool)
+	if fire_held:
+		if not tools.is_weapon() or (not touch_mode and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
+			fire_held = false
+		elif Weapons.is_auto(tools.tool):
+			fire_weapon()
 	# пока открыта панель настроек, клавиши (Пробел на кнопке, WASD) не двигают игрока
 	var keys := not touch_mode and vr == null and not _settings_open()
 	if dead:
 		velocity = Vector3.ZERO
 		return
+	# упал за край пола (он 80×80 м) или улетел на сиденье и спрыгнул — возвращаем на старт
+	if global_position.y < -30.0:
+		if riding != null:
+			stand_up()
+		release()
+		_knock = Vector3.ZERO
+		velocity = Vector3.ZERO
+		global_position = RESPAWN
+		if sandbox and sandbox.memes:
+			sandbox.memes.play("dump") # «случилось неожиданное…»
+		return
 	if riding != null:
 		_ride(keys)
 		if is_instance_valid(held):
 			var t := Transform3D(camera.global_basis * hold_rot, camera.global_position - camera.global_basis.z * hold_dist)
-			Grab.drive(held, t, delta)
+			_drive_held(t, delta)
 		return
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
+		_air_speed = -velocity.y
+		# упал за край пола и летит в бездну (пол на высоте 0) — крик
+		if global_position.y < -2.0 and velocity.y < -3.0 and sandbox and sandbox.memes:
+			sandbox.memes.play("scream")
+	elif _air_speed > 0.0:
+		if _air_speed > 5.0:
+			_sfx("land", global_position, clampf(_air_speed / 12.0, 0.3, 1.0)) # приземление
+		_air_speed = 0.0
+	if not is_on_floor():
+		pass
 	elif _want_jump or (keys and Input.is_physical_key_pressed(KEY_SPACE)):
 		velocity.y = JUMP
 	_want_jump = false
@@ -255,6 +296,16 @@ func _physics_process(delta: float) -> void:
 	velocity.z = dir.z * sp + _knock.z
 	_knock = _knock.move_toward(Vector3.ZERO, 14.0 * delta)
 	move_and_slide()
+	# шаги: чем быстрее идём, тем чаще
+	if is_on_floor() and riding == null:
+		var hs := Vector2(velocity.x, velocity.z).length()
+		if hs > 1.0:
+			_step_t -= delta * hs
+			if _step_t <= 0.0:
+				_step_t = 2.2 # метров между шагами
+				_sfx("step", global_position, clampf(hs / SPRINT, 0.25, 0.6))
+		else:
+			_step_t = 0.6
 
 	# игрок расталкивает предметы, в которые упирается
 	for i in get_slide_collision_count():
@@ -268,7 +319,7 @@ func _physics_process(delta: float) -> void:
 			held = null
 			return
 		var target := Transform3D(camera.global_basis * hold_rot, camera.global_position - camera.global_basis.z * hold_dist)
-		Grab.drive(held, target, delta)
+		_drive_held(target, delta)
 
 
 # --- Действия (их зовут и клавиатура, и сенсорный HUD) ---
@@ -293,6 +344,8 @@ func take_damage(amount: float, knock := Vector3.ZERO) -> void:
 	if knock.y > 0.0:
 		velocity.y = knock.y
 	_flash_hurt(clampf(amount / 30.0, 0.4, 1.0))
+	if hp > 0.0 and hp < 30.0 and sandbox and sandbox.memes:
+		sandbox.memes.play("regret") # «Ох, зря я туда полез»
 	if hp <= 0.0:
 		_die()
 
@@ -344,7 +397,10 @@ func _flash_hurt(k: float) -> void:
 
 func _die() -> void:
 	dead = true
+	fire_held = false
 	release()
+	if sandbox and sandbox.memes:
+		sandbox.memes.play("tututu")
 	_ensure_hurt_ui()
 	_wasted.visible = true
 	_vignette.modulate.a = 1.0
@@ -371,7 +427,16 @@ func jump() -> void:
 
 func grab() -> void:
 	var b := _target_prop()
-	if b == null:
+	if b == null or b.is_in_group("boss"): # босса в руки не взять: рывок хвата засчитывался как урон
+		return
+	var nc := _net_client()
+	if nc:
+		if nc.id_of(b) == 0:
+			return # предмет только у нас (обломок) — хост о нём не знает
+		nc.req_body("grab", b)
+		held = b
+		hold_dist = clampf(camera.global_position.distance_to(b.global_position), 0.8, 8.0)
+		hold_rot = camera.global_basis.orthonormalized().inverse() * b.global_basis.orthonormalized()
 		return
 	b.freeze = false
 	held = b
@@ -387,21 +452,72 @@ func grab() -> void:
 func use_tool() -> void:
 	if tools.tool == Tools.GRAB:
 		grab()
+	elif tools.is_weapon():
+		fire_held = true
+		fire_weapon()
+	elif _net_client():
+		_net_client().req_tool(tools.tool, _ray(), camera.global_position)
+		_sfx("tool", camera.global_position - camera.global_basis.z, 0.6)
 	else:
+		_sfx("tool", camera.global_position - camera.global_basis.z, 0.6)
 		sandbox.status_changed.emit(tools.click(_ray(), camera.global_position))
 
 
 func cycle_tool() -> void:
 	release()
+	fire_held = false
 	sandbox.status_changed.emit(tools.cycle_tool())
 
 
+## Следующее оружие (ПК: N; телефон: «Оружие» в «Ещё»).
+func cycle_weapon() -> void:
+	release()
+	fire_held = false
+	if not tools.is_weapon() and sandbox.memes:
+		sandbox.memes.play("fuss") # «Хочешь поскандалить?»
+	sandbox.status_changed.emit(tools.cycle_weapon())
+	if tools.tool == Tools.SNIPER and sandbox.memes:
+		sandbox.memes.play("camper") # «Читы — бан, кемперство — бан»
+
+
+## Выстрел из выбранного оружия по направлению взгляда (темп стрельбы считает weapons.gd).
+func fire_weapon() -> void:
+	if dead or not tools.is_weapon():
+		return
+	var ex: Array[RID] = [get_rid()]
+	var kick := weapons.trigger(tools.tool, camera.global_position, -camera.global_basis.z, ex)
+	if kick > 0.0 and ar == null and vr == null:
+		look(Vector2(randf_range(-0.4, 0.4) * kick, -kick)) # отдача: ствол уводит вверх
+
+
+## Тянуть предмет в руке к цели: сам (одиночная игра, хост) или через хоста (клиент).
+func _drive_held(target: Transform3D, delta: float) -> void:
+	var nc := _net_client()
+	if nc:
+		nc.send_hold(target)
+	else:
+		Grab.drive(held, target, delta)
+
+
+## Сеть (net.gd), если мы клиент; иначе null. Клиент не меняет предметы сам, а просит хоста.
+func _net_client() -> Node:
+	var n = sandbox.get("net") if sandbox else null
+	return n if n and n.is_client() else null
+
+
 func unjoin_target() -> void:
+	if _net_client():
+		var uh := _ray()
+		if not uh.is_empty():
+			_net_client().req_body("unjoin", uh["collider"])
+		return
 	sandbox.status_changed.emit(tools.unjoin_click(_ray()))
 
 
 func release() -> void:
-	if held and is_instance_valid(held):
+	if held and _net_client():
+		_net_client().req_simple("release")
+	elif held and is_instance_valid(held):
 		held.remove_collision_exception_with(self)
 	held = null
 	_rotating = false
@@ -412,6 +528,11 @@ func throw_held() -> void:
 		held = null
 		return
 	var b := held
+	if _net_client():
+		_net_client().req_simple("throw", -camera.global_basis.z * 15.0)
+		held = null
+		_rotating = false
+		return
 	release()
 	b.linear_velocity = -camera.global_basis.z * 15.0
 
@@ -421,7 +542,9 @@ func push() -> void:
 	if hit.is_empty():
 		return
 	var b := hit["collider"] as RigidBody3D
-	if b and b.has_method("toggle"): # двигатель: толчок включает/выключает
+	if b and _net_client():
+		_net_client().req_body("push", b, -camera.global_basis.z * 8.0, hit["position"])
+	elif b and b.has_method("toggle"): # двигатель: толчок включает/выключает
 		# пульт: переключается рычаг под лучом (toggle_at), остальным точка не нужна
 		sandbox.status_changed.emit(b.toggle_at(hit["position"]) if b.has_method("toggle_at") else b.toggle())
 	elif b:
@@ -484,17 +607,39 @@ func spawn_selected() -> void:
 
 
 func delete_target() -> void:
-	var b := held if is_instance_valid(held) else _target_prop()
-	if b:
+	var b: Node3D = held if is_instance_valid(held) else null
+	if b == null:
+		# не только RigidBody3D: вентилятор, магнит и опора качелей — StaticBody3D в группе "props"
+		var hit := _ray()
+		var n := (hit["collider"] as Node3D) if not hit.is_empty() else null
+		if n and n.is_in_group("props"):
+			b = n
+	if b and _net_client():
 		release()
+		_net_client().req_body("delete", b)
+	elif b and not b.is_in_group("boss"): # босс не удаляется кнопкой — только победой или «Очистить»
+		release()
+		if sandbox.memes and (b.has_meta("contraption_part") or str(b.get_meta("contraption", "")) == "ragdoll"):
+			sandbox.memes.play("rip")
+		_sfx("delete", b.global_position, 0.7)
 		sandbox.history.record_removed(sandbox.History.snapshot_of([b]))
 		b.remove_from_group("props")
 		b.queue_free()
 
 
+## Короткий звук действия (sfx.gd), если звуки есть.
+func _sfx(sound: String, pos: Vector3, volume := 1.0) -> void:
+	if sandbox and sandbox.sfx:
+		sandbox.sfx.play(sound, pos, volume)
+
+
 func toggle_freeze() -> void:
 	var b := held if is_instance_valid(held) else _target_prop()
-	if b:
+	if b and _net_client():
+		release()
+		_net_client().req_body("freeze", b)
+	elif b and not b.is_in_group("boss"): # замороженный босс не получал урона
+		_sfx("freeze", b.global_position, 0.7)
 		release()
 		b.freeze = not b.freeze
 
@@ -523,6 +668,7 @@ func set_ar_mode(on: bool) -> void:
 	if vr != null or on == (ar != null):
 		return # в VR ar занят под ориентацию — AR не включаем и не выключаем
 	release()
+	stand_up() # в AR кнопка прыжка скрыта — с сиденья было бы не встать
 	if on:
 		ar = ArPhone.new()
 		ar.camera = camera
@@ -558,6 +704,7 @@ func set_vr_mode(on: bool) -> void:
 	if on == (vr != null):
 		return
 	release()
+	stand_up()
 	if on:
 		if ar != null:
 			set_ar_mode(false)
@@ -676,6 +823,9 @@ func toggle_build_mode() -> void:
 ## Ставит предмет на место призрака; frozen — заморозить (F по-прежнему размораживает).
 func place_ghost(frozen: bool) -> void:
 	if _ghost == null or not _ghost.visible or not _ghost_valid:
+		return
+	if _net_client():
+		_net_client().req_spawn(sandbox.current_kind(), _ghost.global_position, _ghost.global_basis, frozen)
 		return
 	var b: RigidBody3D = sandbox.spawn(sandbox.current_kind(), _ghost.global_position, _ghost.global_basis)
 	if b and is_instance_valid(b):

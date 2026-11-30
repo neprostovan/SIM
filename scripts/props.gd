@@ -16,7 +16,8 @@ const Materials := preload("res://scripts/materials.gd")
 const Meshes := preload("res://scripts/meshes.gd")
 
 ## "super_balloon" и всё после "thruster" — составные конструкции/особые штуки (их создаёт main.gd).
-const KINDS: Array[String] = ["box", "ball", "cylinder", "plank", "bouncy", "heavy", "bomb", "crate", "bottle", "pane", "thruster", "seat", "super_balloon", "ragdoll", "car", "balloon", "seesaw", "fan", "sheet", "battery", "switch", "lamp", "control_panel", "tv", "monitor", "camera", "radio", "flashbang", "knight_kit"]
+const Sand := preload("res://scripts/sand.gd")
+const KINDS: Array[String] = ["box", "ball", "cylinder", "plank", "bouncy", "heavy", "bomb", "crate", "bottle", "pane", "thruster", "seat", "super_balloon", "ragdoll", "car", "balloon", "seesaw", "fan", "sheet", "battery", "switch", "lamp", "control_panel", "tv", "monitor", "camera", "radio", "flashbang", "knight_kit", "sand"]
 const NAMES := {
 	"box": "Ящик",
 	"ball": "Мяч",
@@ -48,6 +49,7 @@ const NAMES := {
 	"tv": "Телевизор",
 	"monitor": "Монитор",
 	"camera": "Камера",
+	"sand": "Песок",
 }
 ## Звук удара для sfx.gd; всё, чего нет в списке, — "wood".
 const SOUNDS := {"ball": "ball", "bouncy": "bouncy", "heavy": "metal", "bomb": "metal"}
@@ -158,6 +160,8 @@ static func spawn(parent: Node, kind: String, pos: Vector3, basis: Basis = Basis
 			gs.attach(glass, "metal") # звонкий удар (отдельного звука стекла нет)
 		return glass
 
+	if kind == "sand":
+		return Sand.grain(parent, pos) # одно зерно (порцию сыплет main.spawn через Sand.pour)
 	if not MATERIAL.has(kind):
 		push_warning("Неизвестный предмет: %s" % kind)
 		return null

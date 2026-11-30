@@ -29,10 +29,16 @@ var _flame: CPUParticles3D
 var _light: OmniLight3D
 var _hum: AudioStreamPlayer3D
 var _glow_mat: StandardMaterial3D
+var _nozzle: MeshInstance3D
 
 ## Общие на все двигатели ресурсы
 static var _body_mesh: ArrayMesh
 static var _nozzle_mesh: CylinderMesh
+## Сопло: два общих материала (холодное / раскалённое) — при вкл/выкл меняем ссылку, без своих копий.
+## Цвета побежалости — GradientTexture2D по UV CylinderMesh: боковая поверхность — v 0..0.5
+## (сверху вниз, 0 — у корпуса), торцы — v 0.5..1 (нижний торец — срез сопла, закопчённый).
+static var _nozzle_cold: StandardMaterial3D
+static var _nozzle_hot: StandardMaterial3D
 static var _shape: CylinderShape3D
 static var _flame_mesh: QuadMesh
 static var _flame_ramp: Gradient
@@ -52,7 +58,10 @@ func _init() -> void:
 	mi.layers = Materials.PROP_LAYERS
 	mi.name = "Mesh"
 	mi.mesh = _body_mesh
-	mi.material_override = Materials.material(Materials.METAL, Color(0.72, 0.74, 0.78))
+	# корпус — шлифованная сталь (свой материал: "Mesh" подсвечивают и красят)
+	var body_mat := Materials.material(Materials.METAL, Color(0.72, 0.74, 0.78))
+	body_mat.roughness = 0.8
+	mi.material_override = body_mat
 	Materials.lod(mi, Materials.RANGE_MEDIUM)
 	add_child(mi)
 
@@ -60,8 +69,9 @@ func _init() -> void:
 	nz.layers = Materials.PROP_LAYERS
 	nz.name = "Nozzle"
 	nz.mesh = _nozzle_mesh
-	nz.material_override = Materials.shared_material(Materials.METAL, Color(0.25, 0.25, 0.27))
+	nz.material_override = _nozzle_cold
 	Materials.lod(nz, Materials.RANGE_SMALL)
+	_nozzle = nz
 	nz.position = Vector3(0, -HEIGHT * 0.5 - NOZZLE_H * 0.5, 0)
 	add_child(nz)
 
@@ -151,6 +161,9 @@ func _apply_state() -> void:
 	can_sleep = not on # в Jolt сила не будит спящее тело
 	linear_damp = ON_DAMP if on else Materials.LINEAR_DAMP
 	_glow_mat.albedo_color = Color(0.3, 0.85, 1.0) if on else Color(0.8, 0.12, 0.08)
+	var nzm := _nozzle_hot if on else _nozzle_cold
+	if _nozzle.material_override != nzm: # сеттер шлёт команду в RenderingServer
+		_nozzle.material_override = nzm
 	set_physics_process(on)
 	if on:
 		if _hum_stream == null:
@@ -192,6 +205,17 @@ static func _build_shared() -> void:
 	_shape = CylinderShape3D.new()
 	_shape.radius = RADIUS
 	_shape.height = HEIGHT + NOZZLE_H
+	# побежалость стали: у корпуса серая -> соломенная -> бронзово-фиолетовая -> синяя у среза
+	var tint := _vgrad([0.0, 0.16, 0.3, 0.42, 0.5, 0.52, 1.0], [Color(0.45, 0.45, 0.48), Color(0.66, 0.54, 0.32),
+			Color(0.5, 0.3, 0.36), Color(0.24, 0.3, 0.52), Color(0.16, 0.16, 0.2), Color(0.05, 0.05, 0.05), Color(0.05, 0.05, 0.05)])
+	_nozzle_cold = _nozzle_mat(tint)
+	_nozzle_hot = _nozzle_mat(tint)
+	# работает: срез и низ раструба светятся оранжевым (emission по той же UV), верх у корпуса — холодный
+	_nozzle_hot.emission_enabled = true
+	_nozzle_hot.emission_texture = _vgrad([0.0, 0.25, 0.5, 0.52, 1.0], [Color(0, 0, 0), Color(0.05, 0.01, 0.0),
+			Color(1.0, 0.42, 0.12), Color(1.0, 0.6, 0.25), Color(1.0, 0.6, 0.25)])
+	_nozzle_hot.emission = Color(1, 1, 1)
+	_nozzle_hot.emission_energy_multiplier = 1.4
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
@@ -211,6 +235,31 @@ static func _build_shared() -> void:
 	_flame_curve.add_point(Vector2(0.0, 0.6))
 	_flame_curve.add_point(Vector2(0.3, 1.0))
 	_flame_curve.add_point(Vector2(1.0, 0.3))
+
+
+## Материал сопла: металл с цветом из вертикального градиента (без шумовых текстур Materials —
+## у них свой uv1_scale, а градиенту нужна UV меша 1:1).
+static func _nozzle_mat(tint: Texture2D) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = tint
+	m.metallic = 0.85
+	m.roughness = 0.42
+	m.texture_repeat = false # градиент по краям не заворачивается
+	return m
+
+
+## Вертикальная текстура-градиент 4x64 (v сверху вниз).
+static func _vgrad(offsets: Array, colors: Array) -> GradientTexture2D:
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array(offsets)
+	g.colors = PackedColorArray(colors)
+	var t := GradientTexture2D.new()
+	t.gradient = g
+	t.width = 4
+	t.height = 64
+	t.fill_from = Vector2(0, 0)
+	t.fill_to = Vector2(0, 1)
+	return t
 
 
 ## Гул: низкочастотный шум + 90/180 Гц (целое число периодов на петлю), стык петли — кроссфейд.

@@ -13,6 +13,12 @@ var _check_t := 0.0
 var _done := false
 var _toast_t := -100.0
 
+## Общие материалы деталей, которые никто не красит (на все комплекты одни). Свои, а не
+## Materials.shared_material: их поля подкручиваем, а общий кэш Materials делят другие предметы.
+static var _dark_mat: StandardMaterial3D # тёмное железо: прорезь шлема
+static var _brass_mat: StandardMaterial3D # латунь: гарда
+static var _grip_mat: StandardMaterial3D # кожаная обмотка рукояти
+
 
 func _init() -> void:
 	add_to_group("props")
@@ -21,8 +27,11 @@ func _init() -> void:
 	continuous_cd = true
 	contact_monitor = true
 	max_contacts_reported = 4
-	var steel := Materials.material(Materials.METAL, Color(0.55, 0.57, 0.62))
-	var dark := Materials.shared_material(Materials.METAL, Color(0.25, 0.22, 0.2))
+	# свой материал на экземпляр — его красят/подсвечивают инструменты и восстанавливает save_load
+	var steel := Materials.material(Materials.METAL, Color(0.58, 0.6, 0.66))
+	steel.roughness = 0.75 # множитель к текстуре потёртостей: светлая полированная сталь
+	steel.metallic_specular = 0.65
+	_init_shared()
 	# нагрудник — главный меш "Mesh" (его красят/подсвечивают инструменты)
 	var mi := MeshInstance3D.new()
 	mi.name = "Mesh"
@@ -33,12 +42,12 @@ func _init() -> void:
 	add_child(mi)
 	# шлем сверху
 	_part(Meshes.rounded_box(Vector3(0.2, 0.22, 0.22), 0.06), Vector3(0, 0.3, 0), steel)
-	_part(Meshes.rounded_box(Vector3(0.16, 0.025, 0.02)), Vector3(0, 0.32, -0.115), dark) # прорезь
+	_part(Meshes.rounded_box(Vector3(0.16, 0.025, 0.02)), Vector3(0, 0.32, -0.115), _dark_mat) # прорезь
 	# меч — по диагонали поверх нагрудника
 	var tilt := Basis(Vector3(0, 0, 1), 0.5)
 	_part(Meshes.rounded_box(Vector3(0.05, 0.62, 0.015)), Vector3(0.02, 0.0, -0.09), steel, tilt)
-	_part(Meshes.rounded_box(Vector3(0.18, 0.03, 0.03)), Vector3(0.17, -0.27, -0.09), dark, tilt)
-	_part(Meshes.rounded_cylinder(0.018, 0.12), Vector3(0.22, -0.36, -0.09), dark, tilt)
+	_part(Meshes.rounded_box(Vector3(0.18, 0.03, 0.03)), Vector3(0.17, -0.27, -0.09), _brass_mat, tilt) # гарда
+	_part(Meshes.rounded_cylinder(0.018, 0.12), Vector3(0.22, -0.36, -0.09), _grip_mat, tilt) # рукоять
 	var col := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
 	bs.size = SIZE
@@ -46,6 +55,18 @@ func _init() -> void:
 	col.position.y = 0.04
 	add_child(col)
 	body_entered.connect(_on_body_entered)
+
+
+static func _init_shared() -> void:
+	if _dark_mat:
+		return
+	_dark_mat = Materials.material(Materials.METAL, Color(0.16, 0.15, 0.15))
+	_dark_mat.roughness = 1.0 # матовое, почти чёрное: прорезь читается как тень
+	_brass_mat = Materials.material(Materials.METAL, Color(0.66, 0.5, 0.25))
+	_brass_mat.roughness = 0.7
+	_brass_mat.metallic_specular = 0.7
+	_grip_mat = Materials.material(Materials.RUBBER, Color(0.3, 0.18, 0.1)) # мелкая фактура резины ≈ кожа
+	_grip_mat.roughness = 0.75
 
 
 func _part(mesh: Mesh, pos: Vector3, mat: Material, b := Basis()) -> void:
@@ -79,8 +100,8 @@ func _physics_process(delta: float) -> void:
 	_check_t = 0.0
 	# сварка инструментом: связи в группе tool_links с meta tool_a/tool_b
 	for link in get_tree().get_nodes_in_group("tool_links"):
-		var a = link.get_meta("tool_a", null)
-		var b = link.get_meta("tool_b", null)
+		var a = link.get_meta("tool_a", false)
+		var b = link.get_meta("tool_b", false)
 		if not is_instance_valid(a) or not is_instance_valid(b):
 			continue
 		if a == self and is_dummy(b):
@@ -133,6 +154,9 @@ func _transform(part: Node) -> void:
 	var parent := get_parent()
 	var boss: RigidBody3D = Boss.new()
 	boss.home = ground
+	# позиция — ДО add_child: _ready босса сразу запускает вступление (молния, вспышка) и
+	# разворот к игроку от своей позиции; иначе эффекты били бы в начало координат
+	boss.position = (parent as Node3D).to_local(ground) if parent is Node3D else ground
 	parent.add_child(boss)
 	boss.global_position = ground
 	queue_free()

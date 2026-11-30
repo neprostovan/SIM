@@ -1,5 +1,7 @@
 extends Node
-## Процедурные звуки песочницы: всё синтезируется один раз в _ready, без аудиофайлов.
+## Звуки песочницы: записанные CC0-сэмплы из res://sounds/ (удары по материалам, стекло, шаги, выстрелы,
+## взрывы — см. sounds/LICENSES.md) + процедурный синтез остального. Всё готовится один раз в _ready.
+## Нет файла (удалили, не импортирован) — звук синтезируется как раньше (ResourceLoader.exists).
 ##
 ## Подключение:
 ##   main.gd:   const Sfx := preload("res://scripts/sfx.gd")
@@ -12,9 +14,12 @@ extends Node
 ##              if sfx: sfx.attach(body, "metal" if kind in ["heavy", "bomb"] else ("ball" if kind == "ball" else ("bouncy" if kind == "bouncy" else "wood")))
 ##   bomb.gd:   в explode(): var sfx = get_tree().get_first_node_in_group("sfx"); if sfx: sfx.play("explosion", global_position)
 ##
-## Реализм: у каждого материала VARIANTS вариаций × две версии (soft — выше и короче, hard — ниже и с «телом»);
-## сила удара выбирает версию и pitch. Скольжение — тихий шорох (до 2 голосов). Затухание по расстоянию —
-## inverse_square, взрыв идёт через шину "Reverb" (лёгкая реверберация).
+## Реализм: у каждого материала несколько вариаций × две версии (soft — лёгкий удар, hard — тяжёлый с «телом»);
+## сила удара выбирает версию, pitch и громкость, один вариант не звучит дважды подряд. Скольжение — тихий
+## шорох (до 2 голосов), высота шороха — по материалу. Затухание по расстоянию — inverse_square, взрывы и
+## выстрелы идут через шину "Reverb" (лёгкая реверберация). Взрыв-сэмпл подкрепляется синтезированным
+## низким гулом (LAYERS), разбитое стекло — вторым слоем осколков.
+## Материалы attach(): wood, metal, ball, bouncy, rubber, plastic, stone, glass (+ синонимы в MAT_ALIAS).
 
 const RATE := 22050
 const POOL_SIZE := 16
@@ -26,8 +31,46 @@ const HIT_COOLDOWN_MS := 80
 ## забивается одинаковыми взрывами (клиппинг), а каждый новый удар обрывает только что начавшийся.
 const MAX_SAME := 3
 const MAX_SAME_EXPLOSION := 4
-const MATS: Array[String] = ["wood", "metal", "ball", "bouncy"]
+const MATS: Array[String] = ["wood", "metal", "ball", "bouncy", "rubber", "plastic", "stone", "glass_hit"]
+## Материал attach() → звук удара. "glass" — это звук РАЗБИТОГО стекла, поэтому удар стекла — "glass_hit".
+## Неизвестный материал звучит как дерево.
+const MAT_ALIAS := {"glass": "glass_hit", "ice": "glass_hit", "paint": "plastic", "heavy": "metal",
+	"steel": "metal", "concrete": "stone", "rock": "stone"}
 const VARIANTS := 3
+## Сэмплы: звук → [soft-файлы, hard-файлы] (имена в SND_DIR без ".ogg"). Пустой список берёт другой.
+## Загружаются один раз в _ready; если ни одного файла нет — звук синтезируется.
+const SND_DIR := "res://sounds/"
+const SAMPLES := {
+	"wood": [["wood_soft_1", "wood_soft_2", "wood_soft_3"], ["wood_hard_1", "wood_hard_2", "wood_hard_3"]],
+	"metal": [["metal_soft_1", "metal_soft_2", "metal_soft_3"], ["metal_hard_1", "metal_hard_2", "metal_hard_3"]],
+	"stone": [["stone_soft_1", "stone_soft_2", "stone_soft_3"], ["stone_hard_1", "stone_hard_2", "stone_hard_3"]],
+	"plastic": [["plastic_soft_1", "plastic_soft_2", "plastic_soft_3"], ["plastic_hard_1", "plastic_hard_2"]],
+	"glass_hit": [["glass_hit_1", "glass_hit_2", "glass_hit_3"], []],
+	"glass": [["glass_break_2", "glass_break_3"], ["glass_break_1"]],
+	"glass_shards": [["glass_break_2", "glass_break_3", "glass_hit_1", "glass_hit_3"], []],
+	"step": [["step_1", "step_2", "step_3", "step_4", "step_5"], []],
+	"land": [["land_1", "land_2", "land_3"], []],
+	"impact": [["impact_1", "plastic_soft_1", "plastic_soft_3"], []],
+	"tool": [["tool_1", "tool_2", "tool_3"], []],
+	"delete": [["delete_1"], []],
+	"explosion": [["explosion_3", "explosion_4"], ["explosion_1", "explosion_2", "explosion_3", "explosion_4"]],
+	"shot_pistol": [["shot_light_1", "shot_light_2"], []],
+	"shot_ak": [["shot_light_1", "shot_light_2"], []],
+	"shot_shotgun": [["shot_light_3", "shot_heavy_1"], []],
+	"shot_sniper": [["shot_heavy_2", "shot_heavy_3"], []],
+}
+## Только для сэмплов: множитель громкости и базовый pitch (одни и те же записи звучат как разное оружие).
+const GAIN := {"step": 0.75, "land": 0.9, "tool": 0.55, "impact": 0.8, "glass_hit": 0.7, "glass_shards": 0.5,
+	"delete": 0.7, "plastic": 0.85, "stone": 0.95}
+const PITCH := {"shot_pistol": 1.12, "shot_ak": 0.96, "shot_shotgun": 0.86, "shot_sniper": 0.92,
+	"land": 0.85, "delete": 0.9, "glass_hit": 1.05}
+## Второй слой: звук → [слой, доля громкости]. Слой играет, только если он есть (см. _ready).
+const LAYERS := {"explosion": ["boom_sub", 0.75], "glass": ["glass_shards", 1.0]}
+## Громкие звуки (слышно издалека, шина Reverb, свой лимит одинаковых); плюс все "shot*".
+const LOUD := {"explosion": true, "boom_sub": true}
+## Высота шороха скольжения по материалу (металл скрежещет выше, резина — глухо)
+const FRIC_PITCH := {"metal": 1.45, "stone": 1.15, "plastic": 1.2, "glass_hit": 1.6, "rubber": 0.6,
+	"ball": 0.7, "bouncy": 0.7, "wood": 1.0}
 const HARD_THRESHOLD := 0.5 # k удара: выше — «тяжёлая» версия звука
 ## Затухание по расстоянию (метры): inverse_square, unit_size — расстояние, на котором звук ещё полный.
 const UNIT_HIT := 2.0
@@ -41,8 +84,11 @@ const SLIDE_VOLUME := 0.3
 const SLIDE_VOICES := 2
 const NZ_SIZE := 4096 # степень двойки (индексация через & (NZ_SIZE - 1))
 
-## streams[имя] = [soft: Array[AudioStreamWAV], hard: Array[AudioStreamWAV]]
+## streams[имя] = [soft: Array[AudioStream], hard: Array[AudioStream]] (WAV-синтез или ogg-сэмплы)
 var streams := {}
+var _from_file := {} # имена звуков, собранных из сэмплов (для них действуют GAIN/PITCH)
+var _last_var := {} # звук → индекс последнего варианта (не повторять подряд)
+var samples_loaded := 0 # сколько файлов загружено (для лога/тестов)
 var _nz := PackedFloat32Array() # таблица белого шума (дешевле, чем randf() на каждый сэмпл)
 var gen_ms := 0.0 # сколько заняла генерация всех звуков в _ready
 var _pool: Array[AudioStreamPlayer3D] = []
@@ -78,21 +124,50 @@ func _ready() -> void:
 	_nz.resize(NZ_SIZE)
 	for i in NZ_SIZE:
 		_nz[i] = _rng.randf() * 2.0 - 1.0
+	# удары по материалам: сэмплы, иначе синтез (ball/bouncy/rubber — всегда синтез: «бум» и «боинг»)
 	for m in MATS:
-		var soft: Array[AudioStreamWAV] = []
-		var hard: Array[AudioStreamWAV] = []
+		if _use_samples(m):
+			continue
+		var soft: Array[AudioStream] = []
+		var hard: Array[AudioStream] = []
 		for v in VARIANTS:
 			soft.append(_to_wav(_gen_hit(m, false)))
 			hard.append(_to_wav(_gen_hit(m, true)))
 		streams[m] = [soft, hard]
-	streams["explosion"] = _single(_to_wav(_gen_explosion()))
+	if _use_samples("explosion"):
+		# записанный хлопок без «низа» — подкладываем синтезированный гул (слой LAYERS)
+		streams["boom_sub"] = _single(_to_wav(_gen_boom_sub()))
+	else:
+		streams["explosion"] = _single(_to_wav(_gen_explosion()))
 	streams["spawn"] = _single(_to_wav(_gen_spawn()))
 	streams["grab"] = _single(_to_wav(_gen_grab()))
+	# выстрелы (weapons.gd): [длина с, частота «тела» Гц, затухание шума, яркость шума 0..1, доля тела]
+	for shot: Array in [["shot_pistol", 0.22, 160.0, 26.0, 0.75, 0.7], ["shot_ak", 0.26, 120.0, 20.0, 0.6, 0.9],
+			["shot_shotgun", 0.42, 80.0, 11.0, 0.45, 1.2], ["shot_sniper", 0.6, 65.0, 7.0, 0.5, 1.4],
+			["shot_grenade", 0.25, 95.0, 16.0, 0.12, 1.6]]:
+		if _use_samples(shot[0]):
+			continue
+		var vars: Array[AudioStream] = []
+		for v in VARIANTS:
+			vars.append(_to_wav(_gen_shot(shot[1], shot[2], shot[3], shot[4], shot[5])))
+		streams[shot[0]] = [vars, vars]
+	streams["shot_rocket"] = _single(_to_wav(_gen_rocket()))
+	streams["sand"] = _single(_to_wav(_gen_sand()))
+	# действия игрока и попадания: по три варианта, чтобы повторы не звучали одинаково
+	for name: String in ["glass", "step", "land", "impact", "tool", "delete", "freeze"]:
+		if _use_samples(name):
+			continue
+		var vars: Array[AudioStream] = []
+		for v in VARIANTS:
+			vars.append(_to_wav(_gen_action(name)))
+		streams[name] = [vars, vars]
+	if streams.has("glass") and _from_file.has("glass"):
+		_use_samples("glass_shards") # второй слой осколков — только к записанному стеклу
 	for i in SLIDE_VOICES:
 		_fric_streams.append(_to_wav(_gen_friction(), true))
 	_rng.randomize()
 	gen_ms = (Time.get_ticks_usec() - t0) / 1000.0
-	print("[Sfx] generated in %.1f ms" % gen_ms)
+	print("[Sfx] ready in %.1f ms (%d samples)" % [gen_ms, samples_loaded])
 	_setup_reverb()
 	for i in POOL_SIZE:
 		var p := _make_player(UNIT_HIT)
@@ -103,6 +178,38 @@ func _ready() -> void:
 		var p := _make_player(1.5)
 		add_child(p)
 		_fric.append(p)
+
+
+## Собрать звук name из файлов SAMPLES (кэш: load() отдаёт уже загруженный ресурс, а streams держат
+## ссылки до _exit_tree). Ни одного файла — false, и вызывающий синтезирует звук.
+func _use_samples(name: String) -> bool:
+	if not SAMPLES.has(name):
+		return false
+	var pair: Array = SAMPLES[name]
+	var soft := _load_list(pair[0])
+	var hard := _load_list(pair[1])
+	if soft.is_empty() and hard.is_empty():
+		return false
+	if soft.is_empty():
+		soft = hard
+	elif hard.is_empty():
+		hard = soft
+	streams[name] = [soft, hard]
+	_from_file[name] = true
+	return true
+
+
+func _load_list(names: Array) -> Array[AudioStream]:
+	var out: Array[AudioStream] = []
+	for n: String in names:
+		var path := SND_DIR + n + ".ogg"
+		if not ResourceLoader.exists(path):
+			continue
+		var s := load(path) as AudioStream
+		if s:
+			out.append(s)
+			samples_loaded += 1
+	return out
 
 
 func _make_player(unit: float) -> AudioStreamPlayer3D:
@@ -251,9 +358,13 @@ func _fr_drive(p: AudioStreamPlayer3D, body: Variant, sq: float, vm: float) -> v
 		p.volume_db = -50.0
 		p.play()
 	p.volume_db = lerpf(p.volume_db, tdb, 0.3)
-	p.pitch_scale = 0.8 + 0.5 * k
+	var rb := body as RigidBody3D
+	# материал тела: металл скрежещет выше, резина и мячи шуршат глухо (meta — без аллокаций)
+	var m: Variant = rb.get_meta("sfx_mat", "wood")
+	var fp: float = FRIC_PITCH.get(MAT_ALIAS.get(m, m), 1.0)
+	p.pitch_scale = (0.8 + 0.5 * k) * fp
 	if p.is_inside_tree():
-		p.global_position = (body as RigidBody3D).global_position
+		p.global_position = rb.global_position
 
 
 func _sfx_volume() -> float:
@@ -271,6 +382,9 @@ func _sfx_volume() -> float:
 func play(sound: String, pos: Vector3, volume := 1.0, hardness := -1.0) -> void:
 	if _silent or not streams.has(sound) or volume <= 0.001 or _pool.is_empty():
 		return
+	# без силы удара тяжёлую версию выбирает громкость вызова (ящик разбился — volume 1.0 → hard);
+	# до умножения на громкость из настроек, чтобы тише выставленный звук не менял характер
+	var heavy: bool = (hardness >= HARD_THRESHOLD) if hardness >= 0.0 else (volume >= 0.7)
 	if not is_instance_valid(_settings):
 		_settings = get_tree().get_first_node_in_group("settings")
 	var st = _settings
@@ -278,9 +392,27 @@ func play(sound: String, pos: Vector3, volume := 1.0, hardness := -1.0) -> void:
 		volume *= float(st.get_value("sfx_volume"))
 		if volume <= 0.001:
 			return # до stop(): беззвучный вызов не обрывает играющий звук
+	var pitch := _voice(sound, pos, volume, hardness, heavy, 0.0)
+	if pitch > 0.0 and LAYERS.has(sound):
+		var lay: Array = LAYERS[sound]
+		var lname: String = lay[0]
+		if streams.has(lname):
+			_voice(lname, pos, volume * float(lay[1]), hardness, heavy, pitch)
+
+
+## Один голос пула. pitch_lock > 0 — взять этот pitch (слой звучит в тон основному).
+## Возвращает pitch_scale запущенного голоса или 0, если звук не запущен.
+func _voice(sound: String, pos: Vector3, volume: float, hardness: float, heavy: bool, pitch_lock: float) -> float:
+	var sampled := _from_file.has(sound)
+	if sampled:
+		volume *= float(GAIN.get(sound, 1.0))
 	var pair: Array = streams[sound]
-	var list: Array = pair[1] if hardness >= HARD_THRESHOLD else pair[0]
-	var stream: AudioStreamWAV = list[_rng.randi() % list.size()]
+	var list: Array = pair[1] if heavy else pair[0]
+	var vi := _rng.randi() % list.size()
+	if list.size() > 1 and vi == int(_last_var.get(sound, -1)):
+		vi = (vi + 1) % list.size() # тот же вариант дважды подряд слышен как «пулемёт»
+	_last_var[sound] = vi
+	var stream: AudioStream = list[vi]
 	var db := maxf(linear_to_db(clampf(volume, 0.0, 1.0)), MIN_DB)
 	# голос: свободный; иначе самый тихий, если новый звук не тише его. Одинаковых — не больше лимита.
 	var n := _pool.size()
@@ -305,18 +437,20 @@ func play(sound: String, pos: Vector3, volume := 1.0, hardness := -1.0) -> void:
 			if q.volume_db < same_quiet_db:
 				same_quiet_db = q.volume_db
 				same_quiet_i = j
-	var explosion := sound == "explosion"
+	var shot := sound.begins_with("shot")
+	var explosion := shot or LOUD.has(sound) # громкие: слышно издалека, с реверберацией
 	var idx := free_i
 	if same >= (MAX_SAME_EXPLOSION if explosion else MAX_SAME):
-		if db <= same_quiet_db:
-			return # таких звуков и так хватает, и они не тише
+		# очередь из автомата: новый выстрел той же громкости заменяет старый, а не пропадает
+		if db < same_quiet_db or (db == same_quiet_db and not shot):
+			return 0.0 # таких звуков и так хватает, и они не тише
 		idx = same_quiet_i # заменяем самый тихий из одинаковых
 	elif idx < 0:
 		if db < quiet_db:
-			return # не обрываем более громкий звук ради тихого
+			return 0.0 # не обрываем более громкий звук ради тихого
 		idx = quiet_i
 	if idx < 0:
-		return
+		return 0.0
 	_next = (idx + 1) % n
 	var p := _pool[idx]
 	p.stop()
@@ -325,17 +459,24 @@ func play(sound: String, pos: Vector3, volume := 1.0, hardness := -1.0) -> void:
 	p.unit_size = UNIT_EXPLOSION if explosion else UNIT_HIT
 	p.bus = REVERB_BUS if explosion else &"Master"
 	_pool_snd[idx] = sound
-	if hardness >= 0.0:
-		# слабый удар — выше, сильный — ниже
-		p.pitch_scale = lerpf(1.06, 0.94, hardness) * _rng.randf_range(0.96, 1.04)
+	if pitch_lock > 0.0:
+		p.pitch_scale = pitch_lock
+	elif hardness >= 0.0:
+		# слабый удар — выше, сильный — ниже (у записей разброс шире: одна запись звучит как разные предметы)
+		var spread := 0.08 if sampled else 0.06
+		p.pitch_scale = lerpf(1.0 + spread, 1.0 - spread, hardness) * _rng.randf_range(0.95, 1.05)
 	else:
 		p.pitch_scale = _rng.randf_range(0.92, 1.08)
+	if sampled and pitch_lock <= 0.0:
+		p.pitch_scale *= float(PITCH.get(sound, 1.0))
 	if p.is_inside_tree():
 		p.global_position = pos
 	p.play()
+	return p.pitch_scale
 
 
-## Озвучить удары тела. material: "wood", "metal", "ball", "bouncy".
+## Озвучить удары тела. material: "wood", "metal", "ball", "bouncy", "rubber", "plastic", "stone", "glass"
+## (и синонимы из MAT_ALIAS: "paint", "ice", "concrete"…); неизвестный звучит как дерево.
 func attach(body: RigidBody3D, material: String) -> void:
 	if body == null:
 		return
@@ -357,6 +498,12 @@ func attach(body: RigidBody3D, material: String) -> void:
 	body.tree_exiting.connect(_forget.bind(id))
 	# тело вынули из дерева и вернули (смена родителя): снова озвучиваем
 	body.tree_entered.connect(_remember.bind(body, id))
+
+
+## Материал → имя звука удара (синонимы, неизвестный — дерево).
+func _hit_sound(mat: String) -> String:
+	var s: String = MAT_ALIAS.get(mat, mat)
+	return s if streams.has(s) else "wood"
 
 
 func _remember(body: RigidBody3D, id: int) -> void:
@@ -413,7 +560,7 @@ func _on_hit(other: Node, body: RigidBody3D) -> void:
 	var k := clampf((speed - HIT_MIN_SPEED) / (HIT_FULL_SPEED - HIT_MIN_SPEED), 0.0, 1.0)
 	if not body.is_inside_tree():
 		return
-	var mat := str(body.get_meta("sfx_mat", "wood"))
+	var mat := _hit_sound(str(body.get_meta("sfx_mat", "wood")))
 	play(mat, body.global_position, lerpf(0.06, 1.0, k), k)
 	# сильный удар — пыль (цвета материала) или искры (fx.gd)
 	if speed > 3.0:
@@ -431,7 +578,7 @@ func _on_hit(other: Node, body: RigidBody3D) -> void:
 # --- Синтез ---
 
 func _single(w: AudioStreamWAV) -> Array:
-	var arr: Array[AudioStreamWAV] = [w]
+	var arr: Array[AudioStream] = [w]
 	return [arr, arr]
 
 
@@ -478,7 +625,70 @@ func _gen_hit(mat: String, hard: bool) -> PackedFloat32Array:
 			return _gen_ball(hard)
 		"bouncy":
 			return _gen_bouncy(hard)
+		"rubber":
+			return _gen_rubber(hard)
+		"plastic":
+			return _gen_plastic(hard)
+		"stone":
+			return _gen_stone(hard)
+		"glass_hit":
+			return _gen_glass_hit(hard)
 	return _gen_wood(hard)
+
+
+## Резина: глухой «тук» с коротким падением высоты и почти без шума (резина гасит обертоны).
+func _gen_rubber(hard: bool) -> PackedFloat32Array:
+	var a := _buf(0.12 if hard else 0.06)
+	var f0 := _rng.randf_range(85.0, 105.0) if hard else _rng.randf_range(150.0, 185.0)
+	var df := _rng.randf_range(50.0, 70.0)
+	var d := exp(-(26.0 if hard else 45.0) / RATE)
+	var sd := exp(-60.0 / RATE)
+	var e := 1.0
+	var s := 1.0
+	var ph := 0.0
+	for i in a.size():
+		ph += TAU * (f0 + df * s) / RATE
+		a[i] = sin(ph) * e
+		e *= d
+		s *= sd
+	_add_partial(a, f0 * 2.7, 0.12, 70.0, 0.4) # чуть «пискнет»
+	_add_noise(a, 0.6, 140.0, 0.08)
+	return a
+
+
+## Пластик: сухой полый щелчок — яркий короткий шум + пара средних тонов корпуса.
+func _gen_plastic(hard: bool) -> PackedFloat32Array:
+	var a := _buf(0.09 if hard else 0.05)
+	var f := _rng.randf_range(420.0, 620.0) * (1.0 if hard else 1.5)
+	_add_partial(a, f, 0.8, 55.0 if hard else 90.0, 0.0)
+	_add_partial(a, f * _rng.randf_range(1.9, 2.3), 0.45, 80.0 if hard else 130.0, 1.0)
+	if hard:
+		_add_partial(a, f * 0.5, 0.4, 40.0, 0.3)
+	_add_noise(a, 1.4, 160.0 if hard else 240.0, 0.75)
+	return a
+
+
+## Камень: тяжёлый тупой удар с хрустом (широкополосный шум) и очень низким «телом».
+func _gen_stone(hard: bool) -> PackedFloat32Array:
+	var a := _buf(0.16 if hard else 0.07)
+	_add_noise(a, 1.6, 75.0 if hard else 130.0, 0.65)
+	_add_noise(a, 0.7, 40.0 if hard else 90.0, 0.15)
+	var f := _rng.randf_range(70.0, 95.0) * (1.0 if hard else 1.8)
+	_add_partial(a, f, 1.0 if hard else 0.5, 30.0, 0.0)
+	_add_partial(a, _rng.randf_range(1300.0, 1900.0), 0.2, 120.0, 0.0)
+	return a
+
+
+## Целое стекло: короткий звонкий «дзынь» из 3 высоких негармоничных тонов.
+func _gen_glass_hit(hard: bool) -> PackedFloat32Array:
+	var a := _buf(0.3 if hard else 0.16)
+	var base := _rng.randf_range(1800.0, 2600.0) * (1.0 if hard else 1.3)
+	var ratios: Array[float] = [1.0, 2.32, 3.9]
+	for j in 3:
+		_add_partial(a, base * ratios[j] * _rng.randf_range(0.98, 1.02), 1.0 / (1.0 + j * 0.7),
+			(14.0 if hard else 24.0) + j * 9.0, j)
+	_add_noise(a, 0.5, 200.0, 0.95)
+	return a
 
 
 ## Глухой деревянный стук: тона корпуса + щелчок шума. hard — ниже, длиннее, с «телом».
@@ -582,6 +792,131 @@ func _gen_explosion() -> PackedFloat32Array:
 	for i in att:
 		a[i] *= float(i) / att
 	return a
+
+## Низкий гул под записанный взрыв: толчок 40–60 Гц с падающей высотой + тёмный рокот.
+func _gen_boom_sub() -> PackedFloat32Array:
+	var a := _buf(0.9)
+	var ph := 0.0
+	var s := 1.0
+	var sd := exp(-6.0 / RATE)
+	var e := 1.0
+	var ed := exp(-4.5 / RATE)
+	for i in a.size():
+		ph += TAU * (38.0 + 30.0 * s) / RATE
+		a[i] = sin(ph) * e
+		s *= sd
+		e *= ed
+	var lp1 := 0.0
+	var lp2 := 0.0
+	var en := 0.8
+	var end := exp(-5.0 / RATE)
+	var off := _rng.randi() & (NZ_SIZE - 1)
+	for i in a.size():
+		lp1 += (_nz[(i + off) & (NZ_SIZE - 1)] - lp1) * 0.025
+		lp2 += (lp1 - lp2) * 0.025
+		a[i] += lp2 * 9.0 * en
+		en *= end
+	var att := int(0.008 * RATE)
+	for i in att:
+		a[i] *= float(i) / att
+	return a
+
+
+## Выстрел: резкий щелчок (яркий шум с быстрым спадом) + низкое «тело» + короткий хвост-эхо.
+func _gen_shot(sec: float, body_hz: float, noise_decay: float, bright: float, body_amp: float) -> PackedFloat32Array:
+	var a := _buf(sec)
+	_add_noise(a, 1.6, noise_decay * 3.0, clampf(bright + 0.2, 0.05, 1.0)) # щелчок
+	_add_noise(a, 0.9, noise_decay, bright * 0.5) # грохот
+	_add_noise(a, 0.25, noise_decay * 0.35, 0.08) # глухой хвост
+	_add_partial(a, body_hz * _rng.randf_range(0.94, 1.06), body_amp, noise_decay * 0.9, 0.0)
+	_add_partial(a, body_hz * 2.1, body_amp * 0.4, noise_decay * 1.6, 0.7)
+	return a
+
+
+## Короткие звуки действий. glass — звон разбитого стекла; step — шаг; land — приземление;
+## impact — пуля в поверхность; tool — щелчок инструмента; delete — «пуф» удаления; freeze — льдистый звяк.
+func _gen_action(name: String) -> PackedFloat32Array:
+	var a: PackedFloat32Array
+	match name:
+		"glass":
+			a = _buf(0.55)
+			_add_noise(a, 1.2, 45.0, 0.95) # удар
+			for i in 9: # осколки: высокие звенящие тоны с разной длиной
+				_add_partial(a, _rng.randf_range(2200.0, 7200.0), _rng.randf_range(0.15, 0.4), _rng.randf_range(9.0, 26.0), _rng.randf() * TAU)
+			_add_noise(a, 0.35, 9.0, 0.8) # сыплются
+		"step":
+			a = _buf(0.12)
+			_add_noise(a, 1.0, 55.0, 0.18)
+			_add_partial(a, _rng.randf_range(85.0, 120.0), 0.7, 45.0, 0.0)
+		"land":
+			a = _buf(0.25)
+			_add_noise(a, 1.0, 30.0, 0.12)
+			_add_partial(a, _rng.randf_range(55.0, 75.0), 1.3, 20.0, 0.0)
+		"impact":
+			a = _buf(0.16)
+			_add_noise(a, 1.2, 60.0, 0.8)
+			_add_partial(a, _rng.randf_range(900.0, 2600.0), 0.5, 40.0, 0.0)
+			_add_partial(a, _rng.randf_range(180.0, 320.0), 0.6, 35.0, 0.0)
+		"tool":
+			a = _buf(0.09)
+			_add_noise(a, 0.6, 90.0, 0.9)
+			_add_partial(a, _rng.randf_range(1700.0, 2100.0), 0.8, 60.0, 0.0)
+			_add_partial(a, 520.0, 0.5, 50.0, 0.0)
+		"delete":
+			a = _buf(0.2)
+			var ph := 0.0
+			for i in a.size():
+				var t := float(i) / a.size()
+				ph += TAU * (520.0 - 380.0 * t) / RATE # тон уходит вниз
+				a[i] = sin(ph) * (1.0 - t) * (1.0 - t)
+			_add_noise(a, 0.4, 30.0, 0.5)
+		_: # freeze: льдистый звяк + треск намерзающего льда (редкие короткие щелчки, гуще в начале)
+			a = _buf(0.35)
+			for i in 4:
+				_add_partial(a, _rng.randf_range(2600.0, 5200.0), 0.4, _rng.randf_range(14.0, 22.0), _rng.randf() * TAU)
+			_add_noise(a, 0.5, 80.0, 0.9)
+			var hp := 0.0
+			for c in 14:
+				var t0 := int(pow(_rng.randf(), 1.8) * (a.size() - 200))
+				var amp := _rng.randf_range(0.25, 0.6) * (1.0 - float(t0) / a.size())
+				var off := _rng.randi() & (NZ_SIZE - 1)
+				for i in 120: # щелчок ~5 мс: белый шум минус его НЧ — только «хруст»
+					var nz := _nz[(i + off) & (NZ_SIZE - 1)]
+					hp += (nz - hp) * 0.2
+					a[t0 + i] += (nz - hp) * amp * (1.0 - i / 120.0)
+	return a
+
+
+## Песок сыплется: мягкий шорох с плавным началом и спадом.
+func _gen_sand() -> PackedFloat32Array:
+	var a := _buf(0.5)
+	var lp := 0.0
+	var prev := 0.0
+	var off := _rng.randi() & (NZ_SIZE - 1)
+	for i in a.size():
+		var t := float(i) / a.size()
+		lp += (_nz[(i + off) & (NZ_SIZE - 1)] - lp) * 0.6
+		var hp := lp - prev # без низов — «сухой» шелест
+		prev = lp
+		a[i] = hp * minf(t * 10.0, 1.0) * (1.0 - t)
+	return a
+
+
+## Пуск ракеты: шипение с нарастанием и уходящим вниз тоном.
+func _gen_rocket() -> PackedFloat32Array:
+	var a := _buf(0.7)
+	var lp := 0.0
+	var ph := 0.0
+	var off := _rng.randi() & (NZ_SIZE - 1)
+	for i in a.size():
+		var t := float(i) / a.size()
+		var env := minf(t * 12.0, 1.0) * (1.0 - t) * (1.0 - t)
+		lp += (_nz[(i + off) & (NZ_SIZE - 1)] - lp) * (0.5 - 0.35 * t)
+		ph += TAU * (220.0 - 150.0 * t) / RATE
+		a[i] = (lp * 1.4 + sin(ph) * 0.35) * env
+	_add_partial(a, 70.0, 0.9, 9.0, 0.0)
+	return a
+
 
 ## Поп при появлении: короткий тон, скользящий вверх.
 func _gen_spawn() -> PackedFloat32Array:

@@ -34,6 +34,25 @@ const TITLES := {
 	"what-is-kindness-bass.mp3": "Что такое доброта (bass)",
 	"give-back-the-fat.mp3": "Верни жир",
 	"live-and-have-enough.mp3": "Живи и хватит",
+	"a-serious-moment-has-come-or-slept.mp3": "Настал серьёзный момент",
+	"come-on-meat.mp3": "Давай, мясо!",
+	"adjara-guju.mp3": "Аджара гуджу",
+	"smell-the-bebra-original.mp3": "Понюхай бебру",
+	"here-our-powers-are-all.mp3": "Здесь наши полномочия всё",
+	"want-to-make-a-fuss.mp3": "Хочешь поскандалить?",
+	"tutututu-meme-demotivator.mp3": "Ту-ту-ту-ту (демотиватор)",
+	"when-an-unexpected-thing-happened-and-you-need-to-dump.mp3": "Случилось неожиданное — пора валить",
+	"everything-will-be-but-not-immediately.mp3": "Всё будет, но не сразу",
+	"magic.mp3": "Магия",
+	"but-of-course-i-wont-do-that.mp3": "Но делать я этого, конечно, не буду",
+	"zurvyy_eternityfx_7_super_slowed.mp3": "Zurvyy — ETERNITYФX Я 7 (Super Slowed)",
+	"gudok-poezda.mp3": "Гудок поезда",
+	"onionioni-rip-oliver-tree.mp3": "Онионини (RIP)",
+	"imbo-otryzhka.mp3": "Имбовая отрыжка",
+	"vy-pozvonili-tsariu-batiushke.mp3": "Вы позвонили царю-батюшке",
+	"okh-zria-ia-tuda-polez.mp3": "Ох, зря я туда полез",
+	"chity-ban-kemperstvo-ban.mp3": "Читы — бан, кемперство — бан",
+	"aaaa-e-lutador.mp3": "А-а-а-а! (E Lutador)",
 }
 
 var powered := false # ставит power.gd, если радио подключено проводом
@@ -44,6 +63,16 @@ var _led_mat: StandardMaterial3D
 static var _tracks: Array[String] = []
 static var _scanned := false
 static var _box_mesh: ArrayMesh
+## Общие материалы деталей (их никто не перекрашивает): свой кэш — поля правим после создания
+static var _deco := {}
+
+
+static func _build_deco() -> void:
+	var cloth := Materials.material(Materials.RUBBER, Color(0.13, 0.12, 0.11)) # динамик под тканью: матовый
+	cloth.roughness = 1.0
+	var chrome := Materials.material(Materials.METAL, Color(0.85, 0.86, 0.9))
+	chrome.roughness = 0.4
+	_deco = {"cloth": cloth, "chrome": chrome}
 
 
 func _init() -> void:
@@ -57,19 +86,44 @@ func _init() -> void:
 	mi.name = "Mesh"
 	mi.mesh = _box_mesh
 	mi.layers = Materials.PROP_LAYERS
-	mi.material_override = Materials.material(Materials.WOOD, Color(0.45, 0.28, 0.16))
+	# корпус — свой материал ("Mesh" подсвечивают и красят): орех под лаком
+	var case_mat := Materials.material(Materials.WOOD, Color(0.45, 0.28, 0.16))
+	case_mat.roughness = 0.6
+	case_mat.clearcoat_enabled = true
+	case_mat.clearcoat = 0.55
+	case_mat.clearcoat_roughness = 0.2
+	mi.material_override = case_mat
 	Materials.lod(mi, Materials.RANGE_MEDIUM)
 	add_child(mi)
 
-	# решётка динамика и огонёк «играет»
+	if _deco.is_empty():
+		_build_deco()
+	# решётка динамика (ткань), хромированный ободок, ручка настройки и огонёк «играет»
+	var front := -SIZE.z * 0.5 - 0.004
 	var grille := MeshInstance3D.new()
 	grille.mesh = Meshes.cylinder(0.07, 0.07, 0.01, 16, 1)
 	grille.rotation_degrees.x = 90.0
-	grille.position = Vector3(-0.07, 0, -SIZE.z * 0.5 - 0.004)
+	grille.position = Vector3(-0.07, 0, front)
 	grille.layers = Materials.PROP_LAYERS
-	grille.material_override = Materials.shared_material(Materials.METAL, Color(0.15, 0.15, 0.16))
+	grille.material_override = _deco["cloth"]
 	Materials.lod(grille, Materials.RANGE_SMALL, false)
 	add_child(grille)
+	var bezel := MeshInstance3D.new()
+	bezel.mesh = Meshes.torus(0.066, 0.076, 16, 4)
+	bezel.rotation_degrees.x = 90.0
+	bezel.position = Vector3(-0.07, 0, front)
+	bezel.layers = Materials.PROP_LAYERS
+	bezel.material_override = _deco["chrome"]
+	Materials.lod(bezel, Materials.RANGE_SMALL, false)
+	add_child(bezel)
+	var knob := MeshInstance3D.new()
+	knob.mesh = Meshes.cylinder(0.018, 0.02, 0.016, 12, 1)
+	knob.rotation_degrees.x = -90.0 # узкий торец наружу (-Z)
+	knob.position = Vector3(0.11, -0.04, front - 0.004)
+	knob.layers = Materials.PROP_LAYERS
+	knob.material_override = _deco["chrome"]
+	Materials.lod(knob, Materials.RANGE_SMALL, false)
+	add_child(knob)
 
 	var led := MeshInstance3D.new()
 	led.mesh = Meshes.sphere(0.012, 8, 4)

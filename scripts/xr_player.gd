@@ -12,6 +12,7 @@ const Grab := preload("res://scripts/grab.gd")
 const XRMenu := preload("res://scripts/xr_menu.gd")
 const XRHands := preload("res://scripts/xr_hands.gd")
 const Tools := preload("res://scripts/tools.gd")
+const Weapons := preload("res://scripts/weapons.gd")
 
 const GRAB_RADIUS := 0.12
 const LASER_LENGTH := 6.0
@@ -43,6 +44,7 @@ var trigger_down := {}
 var snap_ready := true
 var tool_ready := true
 var tools := Tools.new()
+var weapons: Weapons
 var passthrough := false
 
 ## Визуал и состояние рук (ключ — XRController3D)
@@ -68,6 +70,10 @@ func _ready() -> void:
 	left = _make_hand("left_hand", Color(0.3, 0.6, 1.0))
 	right = _make_hand("right_hand", Color(1.0, 0.5, 0.3))
 	_hands = [left, right]
+	weapons = Weapons.new()
+	weapons.name = "Weapons"
+	add_child(weapons)
+	weapons.set_view_parent(left) # оружие — в левой руке (там же инструменты)
 
 	info = Label3D.new()
 	info.pixel_size = 0.0007
@@ -228,6 +234,7 @@ func _on_button(button: String, c: XRController3D) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	weapons.show_tool(tools.tool)
 	# один луч на руку за кадр — его используют хват, толчок, инструменты, лазер и подсветка
 	_hits[left] = _ray_from(left)
 	_hits[right] = _ray_from(right)
@@ -237,6 +244,18 @@ func _physics_process(delta: float) -> void:
 	_update_laser(left)
 	_update_laser(right)
 	_update_hover()
+
+
+## Выстрел из оружия в левой руке по направлению контроллера.
+func _fire(c: XRController3D) -> void:
+	_clear_hover()
+	var ex: Array[RID] = []
+	for h in held.values():
+		if is_instance_valid(h):
+			ex.append((h as RigidBody3D).get_rid())
+	var kick := weapons.trigger(tools.tool, c.global_position, -c.global_basis.z, ex)
+	if kick > 0.0:
+		c.trigger_haptic_pulse("haptic", 0.0, clampf(kick * 12.0, 0.3, 1.0), 0.06, 0.0)
 
 
 func _update_hand(c: XRController3D, delta: float) -> void:
@@ -257,16 +276,27 @@ func _update_hand(c: XRController3D, delta: float) -> void:
 			# новый предмет появился бы внутри удерживаемого и разбросал бы оба
 			if not menu.visible and not held.has(c):
 				_spawn_from(c)
-		elif grip_down.get(c, false) and not held.has(c):
+		elif grip_down.get(c, false):
+			# grip + курок — снять связи. Grip по предмету сначала хватает его, поэтому
+			# отсоединяем то, что в руке; с пустой рукой — то, на что смотрит луч
 			_clear_hover() # чтобы не путать подсветку инструментов с нашей
-			info.text = tools.unjoin_click(_hit_of(c)) # grip + курок по предмету — снять связи
+			var hb: Variant = held.get(c)
+			if is_instance_valid(hb):
+				var cut := tools.unjoin(hb)
+				info.text = "Связей снято: %d" % cut if cut > 0 else "У предмета нет связей"
+			else:
+				info.text = tools.unjoin_click(_hit_of(c))
 		elif tools.tool == Tools.GRAB:
 			_push(c)
+		elif tools.is_weapon():
+			_fire(c)
 		else:
 			_clear_hover()
 			info.text = tools.click(_hit_of(c), c.global_position)
 	elif t < 0.4:
 		trigger_down[c] = false
+	elif c == left and trigger_down.get(c, false) and Weapons.is_auto(tools.tool) and not grip_down.get(c, false):
+		_fire(c) # автомат: огонь, пока курок зажат
 
 	var cd: float = _impact_cd.get(c, 0.0)
 	if cd > 0.0:
@@ -310,7 +340,7 @@ func _grab(c: XRController3D) -> void:
 	var b := _nearest_prop(c.global_position)
 	if b == null:
 		b = _hit_prop(_hit_of(c))
-	if b == null or not b.is_in_group("props"):
+	if b == null or not b.is_in_group("props") or b.is_in_group("boss"):
 		return
 	for other in held.keys():
 		if is_instance_valid(held[other]) and held[other] == b:

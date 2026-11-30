@@ -42,11 +42,17 @@ const SPLASH_TINT := Color(0.72, 0.9, 1.0)
 const WATER_SHADER := """
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
-uniform vec3 deep : source_color = vec3(0.04, 0.26, 0.42);
-uniform vec3 shallow : source_color = vec3(0.35, 0.78, 0.88);
+uniform vec3 deep : source_color = vec3(0.02, 0.17, 0.3);
+uniform vec3 shallow : source_color = vec3(0.3, 0.74, 0.84);
+uniform vec3 absorb = vec3(1.9, 0.75, 0.5); // 1/м по каналам — красный гаснет быстрее (только для цвета)
+uniform vec2 half_size = vec2(2.0, 1.5); // полуразмеры зеркала воды (локально)
+uniform float pool_depth = 0.56; // от поверхности до дна
+uniform vec3 sun_dir = vec3(0.39, 0.67, 0.63); // к солнцу, мир (ставится один раз в _find_sun)
+uniform float sparkle = 1.0;
 uniform float wt = 0.0;
 uniform vec4 ripples[8]; // xz центр (локально), время старта, сила
-varying float v_h;
+varying vec3 v_lp;
+varying vec2 v_g;
 void vertex() {
 	vec2 p = VERTEX.xz;
 	float t = TIME;
@@ -60,6 +66,30 @@ void vertex() {
 	float ph3 = dot(d3, p) * k3 + t * 2.4;
 	float h = a1 * sin(ph1) + a2 * sin(ph2) + a3 * sin(ph3);
 	vec2 g = d1 * (a1 * k1 * cos(ph1)) + d2 * (a2 * k2 * cos(ph2)) + d3 * (a3 * k3 * cos(ph3));
+	// кольца: в вершинах только высота (сетка 0.125 м), наклон и пена — по пикселю
+	for (int i = 0; i < 8; i++) {
+		vec4 r = ripples[i];
+		float age = wt - r.z;
+		if (r.w > 0.0 && age > 0.0 && age < 2.0) {
+			float dist = max(length(p - r.xy), 0.001);
+			float x = dist - age * 0.9;
+			h += sin(x * 28.0) * exp(-x * x * 40.0) * (1.0 - age * 0.5) * r.w * 0.035 / (1.0 + dist * 2.0);
+		}
+	}
+	VERTEX.y += h;
+	NORMAL = vec3(0.0, 1.0, 0.0);
+	v_lp = VERTEX;
+	v_g = g;
+}
+void fragment() {
+	vec2 p = v_lp.xz;
+	float t = TIME;
+	// мелкие октавы поверх вершинных волн: три косинуса, разные направления и скорости
+	vec2 g = v_g;
+	g += vec2(0.71, 0.71) * (0.05 * cos(dot(vec2(0.71, 0.71), p) * 17.0 + t * 3.3));
+	g += vec2(-0.87, 0.5) * (0.035 * cos(dot(vec2(-0.87, 0.5), p) * 23.0 - t * 2.7));
+	g += vec2(0.26, -0.97) * (0.025 * cos(dot(vec2(0.26, -0.97), p) * 31.0 + t * 4.1));
+	float foam = 0.0;
 	for (int i = 0; i < 8; i++) {
 		vec4 r = ripples[i];
 		float age = wt - r.z;
@@ -67,43 +97,98 @@ void vertex() {
 			vec2 dv = p - r.xy;
 			float dist = max(length(dv), 0.001);
 			float x = dist - age * 0.9;
-			float env = exp(-x * x * 40.0) * (1.0 - age * 0.5) * r.w * 0.035 / (1.0 + dist * 2.0);
-			float s = sin(x * 28.0);
-			h += s * env;
-			g += (28.0 * cos(x * 28.0) - 80.0 * x * s) * env * dv / dist;
+			float fade = (1.0 - age * 0.5) * r.w;
+			// белое пятно в точке входа в первые полсекунды
+			foam += exp(-dist * dist * 70.0) * max(1.0 - age * 1.8, 0.0) * r.w * 0.8;
+			if (abs(x) < 0.4) { // дальше от фронта exp() уже ~0 — пропускаем
+				float env = exp(-x * x * 40.0) * fade * 0.035 / (1.0 + dist * 2.0);
+				float s = sin(x * 28.0);
+				g += (28.0 * cos(x * 28.0) - 80.0 * x * s) * env * dv / dist;
+				// пена: тонкое кольцо на гребне фронта, рваное по углу, гаснет с возрастом
+				vec2 nd = dv / dist;
+				float brk = 0.55 + 0.45 * sin(nd.x * 11.0 + r.z * 7.0) * cos(nd.y * 9.0 - r.z * 5.0);
+				foam += exp(-x * x * 300.0) * fade * fade * brk * 0.9;
+			}
 		}
 	}
-	VERTEX.y += h;
-	NORMAL = normalize(vec3(-g.x, 1.0, -g.y));
-	v_h = h;
-}
-void fragment() {
-	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-	float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
-	float thick = clamp(1.0 - ndv, 0.0, 1.0); // длиннее путь луча под углом = «глубже»
-	ALBEDO = mix(shallow, deep, clamp(0.25 + 0.75 * thick, 0.0, 1.0)) + vec3(clamp(v_h * 6.0, 0.0, 0.15));
-	ALPHA = clamp(mix(0.35, 0.95, thick) + fres * 0.5, 0.0, 1.0);
+	// пена у стенок: тонкая волнистая кромка
+	vec2 ed = half_size - abs(p);
+	float edge = min(ed.x, ed.y);
+	float wob = 0.012 * sin(p.x * 13.0 + p.y * 11.0 + t * 1.7);
+	foam += (1.0 - smoothstep(0.0, 0.05 + wob, edge)) * 0.45;
+	foam = clamp(foam, 0.0, 1.0);
+
+	vec3 nl = normalize(vec3(-g.x, 1.0, -g.y)); // локальная нормаль
+	vec3 nw = normalize(mat3(MODEL_MATRIX) * nl);
+	vec3 n = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
+	if (!FRONT_FACING) {
+		n = -n;
+	}
+	NORMAL = n;
+	float ndv = clamp(dot(n, VIEW), 0.0, 1.0);
+	float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0); // Шлик, F0 воды ≈ 0.02
+
+	// «глубина» без DEPTH_TEXTURE: преломлённый луч до дна или стенки известного бассейна
+	vec3 vw = (INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz; // к камере, мир
+	vec3 vl = normalize(transpose(mat3(MODEL_MATRIX)) * vw); // в локальные (масштаба у бассейна нет)
+	float path = 2.5; // из-под воды смотрим сквозь толщу
+	if (FRONT_FACING) {
+		vec3 rd = refract(-vl, nl, 0.75);
+		float tb = (pool_depth + v_lp.y) / max(-rd.y, 0.02);
+		vec2 tw = (half_size - p * sign(rd.xz)) / max(abs(rd.xz), vec2(0.0001));
+		path = min(tb, min(tw.x, tw.y));
+	}
+	vec3 tr = exp(-absorb * path);
+	float tavg = dot(tr, vec3(0.3333));
+	vec3 body = mix(deep, shallow, tr.g) * mix(vec3(1.0), vec3(0.85, 1.0, 1.05), tavg);
+
+	// блёстки солнца: узкий лобовой отблеск по детальной нормали (свет сцены его размазывает)
+	float gl = 0.0;
+	if (FRONT_FACING) {
+		float rs = max(dot(reflect(-vw, nw), sun_dir), 0.0);
+		gl = pow(rs, 900.0) * 6.0 * sparkle;
+	}
+	ALBEDO = mix(body, vec3(0.92, 0.96, 1.0), foam);
+	ALPHA = clamp(max(mix(1.0 - tavg * 0.85, 1.0, fres), foam) + min(gl, 1.0), 0.22, 0.97);
+	EMISSION = vec3(gl) * (1.0 - foam);
 	METALLIC = 0.0;
-	ROUGHNESS = 0.05;
-	SPECULAR = 1.0;
+	ROUGHNESS = mix(0.03, 0.6, foam);
+	SPECULAR = mix(0.6, 0.2, foam);
 }
 """
 const FLOOR_SHADER := """
 shader_type spatial;
 render_mode unshaded, cull_back;
 uniform vec3 base : source_color = vec3(0.35, 0.62, 0.78);
+uniform vec2 half_size = vec2(2.0, 1.5); // полуразмеры дна (локально)
 varying vec3 wp;
-void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+varying vec2 lp;
+void vertex() {
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	lp = VERTEX.xz;
+}
 float caus(vec2 p, float t) {
 	vec2 q = p;
 	q += 0.35 * vec2(sin(p.y * 2.3 + t * 0.9), cos(p.x * 2.1 - t * 0.8));
 	float a = abs(sin(q.x * 3.7 + t * 0.6) + sin(q.y * 4.1 - t * 0.7));
 	float b = abs(sin((q.x + q.y) * 3.1 - t * 0.5) + sin((q.x - q.y) * 3.3 + t * 0.4));
-	return pow(1.0 - 0.25 * (a + b), 4.0);
+	return clamp(pow(1.0 - 0.25 * (a + b), 4.0), 0.0, 1.0);
 }
 void fragment() {
-	float c = clamp(caus(wp.xz, TIME), 0.0, 1.0);
-	ALBEDO = base * (0.8 + 0.5 * c) + vec3(0.25 * c);
+	float t = TIME;
+	// два слоя разного масштаба и скорости: их пересечение даёт тонкую яркую «сетку»
+	float c1 = caus(wp.xz, t);
+	float c2 = caus(wp.xz * 1.37 + vec2(3.1, 1.7), t * 1.23);
+	float c = clamp(0.45 * (c1 + c2) + 1.4 * c1 * c2, 0.0, 1.4);
+	// лёгкая дисперсия без третьего слоя: красный ближе к первому, синий ко второму
+	vec3 cc = vec3(0.75 * c + 0.25 * c1, c, 0.75 * c + 0.25 * c2);
+	// затенение у стенок: угол дно/стенка и тень борта приглушают каустику
+	vec2 ed = half_size - abs(lp);
+	float ao = smoothstep(0.0, 0.3, min(ed.x, ed.y));
+	// плитка 25 см: тонкие швы
+	vec2 tq = abs(fract(lp * 4.0) - 0.5);
+	float grout = smoothstep(0.465, 0.49, max(tq.x, tq.y)) * 0.12;
+	ALBEDO = base * (0.7 + 0.3 * ao) * (1.0 - grout) * (0.82 + 0.35 * c) + cc * (0.28 * ao);
 }
 """
 
@@ -263,6 +348,24 @@ func _body_rv(b: RigidBody3D) -> Vector2:
 
 # --- Построение ---
 
+## Направление на солнце для блёсток — один раз (солнце в main.gd статично).
+## Нет солнца — блёстки выключены, остаются обычные блики освещения.
+func _find_sun() -> void:
+	if _mat == null or not is_inside_tree():
+		return
+	var sun: DirectionalLight3D = null
+	var scene := get_tree().current_scene
+	for n: Node in [get_parent(), scene]:
+		if n and n.get("sun") is DirectionalLight3D:
+			sun = n.get("sun")
+			break
+	if sun == null:
+		_mat.set_shader_parameter(&"sparkle", 0.0)
+		return
+	_mat.set_shader_parameter(&"sun_dir", sun.global_transform.basis.z.normalized()) # свет идёт по -Z
+	_mat.set_shader_parameter(&"sparkle", clampf(sun.light_energy, 0.0, 1.5) if sun.visible else 0.0)
+
+
 func _build_walls(size: Vector3) -> void:
 	_static = StaticBody3D.new()
 	_static.name = "PoolWalls"
@@ -274,6 +377,7 @@ func _build_walls(size: Vector3) -> void:
 	fsh.code = FLOOR_SHADER
 	var bottom := ShaderMaterial.new()
 	bottom.shader = fsh
+	bottom.set_shader_parameter(&"half_size", Vector2(size.x, size.z) * 0.5)
 	var h := size.y
 	var ox := size.x * 0.5 + WALL_T * 0.5
 	var oz := size.z * 0.5 + WALL_T * 0.5
@@ -316,7 +420,11 @@ func _build_surface(size: Vector3) -> void:
 	_rip.resize(MAX_RIPPLES)
 	_rip.fill(Vector4(0, 0, -100.0, 0))
 	mat.set_shader_parameter(&"ripples", _rip)
+	# геометрия бассейна для «глубины» по лучу и пены у стенок — один раз, не каждый кадр
+	mat.set_shader_parameter(&"half_size", Vector2(size.x, size.z) * 0.5)
+	mat.set_shader_parameter(&"pool_depth", _level - FLOOR_T)
 	_mat = mat
+	_find_sun.call_deferred() # солнце main.gd может появиться позже setup()
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = Vector3(0, _level, 0)

@@ -90,10 +90,14 @@ func reset_pins() -> void:
 			p.queue_free()
 	_pins.clear()
 	_strike_given = false
+	var net = get_tree().get_first_node_in_group("net")
+	if net and net.is_client(): # кегли ставит хост
+		net.req_simple("pins")
+		return
 	for row in PIN_ROWS:
 		for i in row + 1:
 			var pos := PIN_FIRST + Vector3((i - row * 0.5) * 0.32, 0.0, -row * 0.28)
-			var pin = _main.spawn("cylinder", pos)
+			var pin = _main.spawn("cylinder", pos, Basis(), false) # не в историю: иначе 10 записей «Отменить»
 			if pin is RigidBody3D:
 				_pins.append(pin)
 	if _pins_label:
@@ -122,13 +126,21 @@ func _build_target() -> void:
 func _on_target_entered(body: Node3D) -> void:
 	if not _active or not (body is RigidBody3D) or not body.is_in_group("props"):
 		return
+	if not body.has_meta("kind") and not body.has_meta("contraption"):
+		return # осколки и части манекена очков не дают (бутылка в центр давала ~100 вместо 10)
 	var id := body.get_instance_id()
 	if _scored.has(id):
 		return
 	_scored[id] = true
 	if Time.get_ticks_msec() < _quiet_until_ms:
 		return
-	var d := Vector2(body.global_position.x - TARGET_CENTER.x, body.global_position.y - TARGET_CENTER.y).length()
+	# зона начинается за 0,5 м до стены: доводим точку по скорости до лицевой стороны (z = центр + 0,2),
+	# иначе бросок навесом засчитывался выше реального попадания
+	var p := body.global_position
+	var v := (body as RigidBody3D).linear_velocity
+	if v.z < -0.1:
+		p += v * clampf((TARGET_CENTER.z + 0.2 - p.z) / v.z, 0.0, 0.5)
+	var d := Vector2(p.x - TARGET_CENTER.x, p.y - TARGET_CENTER.y).length()
 	var pts := 0
 	for i in RING_RADII.size():
 		if d <= RING_RADII[i]:

@@ -22,12 +22,16 @@ const History := preload("res://scripts/history.gd")
 const Memes := preload("res://scripts/memes.gd")
 const Cloth := preload("res://scripts/cloth.gd")
 const Power := preload("res://scripts/power.gd")
+const Sand := preload("res://scripts/sand.gd")
+const Net := preload("res://scripts/net.gd")
 const GRID_SHADER := """
 shader_type spatial;
-// Бетонные плиты 1x1 м (тонкие швы) + краска-разметка каждые 5 м. Без текстур: value-noise
-// в ALU (3 октавы), мелкое зерно гасится вдали по fwidth — не мерцает в шлеме.
+// Бетонные плиты 1x1 м (швы-фаски) + краска-разметка каждые 5 м. Без текстур: value-noise
+// в ALU (4 октавы), мелкое зерно, фаски и швы гаснут вдали по fwidth — не мерцает в шлеме.
+// Макро-пятна ~25 м и свой тон/наклон у каждой плиты ломают повтор сетки.
 uniform vec3 base : source_color = vec3(0.47, 0.46, 0.44);
 uniform vec3 stain : source_color = vec3(0.33, 0.33, 0.32);
+uniform vec3 warm : source_color = vec3(0.50, 0.47, 0.42);
 uniform vec3 seam : source_color = vec3(0.20, 0.20, 0.20);
 uniform vec3 paint : source_color = vec3(0.86, 0.84, 0.76);
 varying vec2 wp;
@@ -50,19 +54,33 @@ void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz; }
 void fragment() {
 	vec2 fw = max(fwidth(wp), vec2(1e-4));
 	float far = max(fw.x, fw.y);
+	// close: 1 вблизи (пиксель < ~1 см), 0 там, где мелочь уже не разглядеть
+	float close = clamp(1.0 - far * 8.0, 0.0, 1.0);
+	float macro = vnoise(wp * 0.04 + 5.3);
 	float n1 = vnoise(wp * 0.35);
 	float n2 = vnoise(wp * 2.3 + 17.0);
-	float grain_fade = clamp(1.0 - far * 8.0, 0.0, 1.0);
-	float n3 = mix(0.5, vnoise(wp * 23.0), grain_fade);
-	// у каждой плиты свой оттенок — как у настоящих заливок
-	float slab = hash(floor(wp) + 3.1);
+	float n3 = mix(0.5, vnoise(wp * 23.0), close);
+	// у каждой плиты свой оттенок и чуть свой наклон — как у настоящих заливок
+	vec2 cell = floor(wp);
+	float slab = hash(cell + 3.1);
+	float slab2 = hash(cell + 11.7);
 	float m = n1 * 0.6 + n2 * 0.3 + n3 * 0.1;
 	vec3 col = mix(stain, base, smoothstep(0.2, 0.8, m));
-	col *= (0.9 + 0.2 * n3) * (0.95 + 0.1 * slab);
-	// швы плит: тонкая тёмная линия ~1 px
-	vec2 g = abs(fract(wp - 0.5) - 0.5) / fw;
-	float l1 = 1.0 - min(min(g.x, g.y), 1.0);
-	col = mix(col, seam, l1 * 0.55);
+	// крупные тёплые разводы (другая партия бетона) — только тон, без деталей
+	col = mix(col, warm * (0.9 + 0.2 * n1), smoothstep(0.55, 0.9, macro) * 0.4);
+	col *= (0.9 + 0.2 * n3) * (0.94 + 0.12 * slab) * (0.94 + 0.12 * macro);
+	// швы: 8 мм в мире, но не тоньше пикселя; покрытие по fwidth (AA). Когда шов тоньше пикселя,
+	// его вклад падает пропорционально (half / w) — вдали сетка растворяется, а не рябит
+	vec2 fr = fract(wp) - 0.5;
+	vec2 dseam = 0.5 - abs(fr); // расстояние до ближайшего шва по осям, м
+	float half_w = 0.004;
+	vec2 w = max(vec2(half_w), fw * 0.75);
+	vec2 cov = clamp((w - dseam) / fw + 0.5, 0.0, 1.0) * (half_w / w);
+	float l1 = max(cov.x, cov.y);
+	// фаска 2.5 см у края плиты: лёгкое затемнение + наклон нормали к шву (только вблизи)
+	vec2 bev = (1.0 - smoothstep(vec2(0.0), vec2(0.025), dseam)) * close;
+	col *= 1.0 - 0.12 * max(bev.x, bev.y);
+	col = mix(col, seam, l1 * 0.6);
 	// разметка 5 м: полоса 5 см в мировых единицах, сглаженная; вдали тускнеет вместо мерцания
 	vec2 d5 = abs(fract(wp / 5.0 - 0.5) - 0.5) * 5.0;
 	vec2 c5 = clamp((0.025 - d5) / fw + 0.5, 0.0, 1.0);
@@ -71,8 +89,15 @@ void fragment() {
 	l5 *= mix(0.55, 0.9, wear);
 	col = mix(col, paint, l5);
 	ALBEDO = col;
+	// нормаль: наклон в мировых XZ -> во view-space (NORMAL уже view-space). Фаска клонится к шву,
+	// плита — на доли градуса случайно: блики неба ложатся по-разному на соседние плиты
+	vec2 tilt = sign(fr) * bev * 0.35 + (vec2(slab, slab2) - 0.5) * 0.02 * (1.0 - l5);
+	NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * vec3(tilt.x, 0.0, tilt.y));
+	// шероховатость: пятна + своя у плиты + затёртые (глаже) участки макро; шов матовый, краска глаже
 	float rough = mix(0.96, 0.74, n2 * 0.6 + (1.0 - n1) * 0.4);
-	ROUGHNESS = mix(rough, 0.55, l5);
+	rough += (slab - 0.5) * 0.08 - smoothstep(0.5, 0.85, 1.0 - macro) * 0.1;
+	rough = mix(rough, 1.0, l1);
+	ROUGHNESS = clamp(mix(rough, 0.55, l5), 0.5, 1.0);
 	SPECULAR = 0.4;
 }
 """
@@ -88,6 +113,7 @@ var settings: Settings
 var history: History
 var memes: Memes
 var power: Power
+var net: Net
 var gravity_on := true
 var slowmo := false
 var props_root: Node3D
@@ -121,10 +147,18 @@ func _ready() -> void:
 	power = Power.new()
 	power.name = "Power"
 	add_child(power)
+	net = Net.new()
+	net.name = "Net"
+	add_child(net)
 	_build_world()
 	xr_interface = XRServer.find_interface("OpenXR")
 	var mode := "pc"
-	if xr_interface and xr_interface.is_initialized():
+	# выделенный сервер: без игрока, HUD и подсказок — только мир и сеть (net.gd)
+	var server := OS.get_cmdline_user_args().has("--server") or OS.has_feature("dedicated_server")
+	net.dedicated = server
+	if server:
+		mode = "server"
+	elif xr_interface and xr_interface.is_initialized():
 		_start_xr()
 		mode = "xr"
 	else:
@@ -132,23 +166,35 @@ func _ready() -> void:
 		if OS.has_feature("mobile"):
 			mode = "phone"
 	# «Качество графики» из настроек (без шлема; применяется при запуске): low — профиль телефона, high — ПК
+	# На ПК: «низкое» и «авто» на слабом железе (встроенная графика, N100/Celeron) — профиль "pc_low".
 	var qmode := mode
 	if mode != "xr":
 		match String(settings.get_value("quality_override")):
 			"low":
-				qmode = "phone"
+				qmode = "phone" if mode == "phone" else "pc_low"
 			"high":
 				qmode = "pc"
-	max_props = Quality.apply(self, qmode, sun, env)["max_props"]
-	var onboarding := Onboarding.new()
-	onboarding.name = "Onboarding"
-	add_child(onboarding)
-	var touch_on_pc := OS.get_cmdline_user_args().has("--touch")
-	onboarding.start("phone" if touch_on_pc else mode, self)
+			_:
+				if mode == "pc" and not server and Quality.is_weak_pc():
+					qmode = "pc_low"
+					status_changed.emit.call_deferred("Слабая видеокарта: включено низкое качество (O → «Качество графики»)")
+	max_props = Quality.apply(self, "pc" if server else qmode, sun, env)["max_props"]
+	if server:
+		net.host.call_deferred()
+	else:
+		var onboarding := Onboarding.new()
+		onboarding.name = "Onboarding"
+		add_child(onboarding)
+		var touch_on_pc := OS.get_cmdline_user_args().has("--touch")
+		onboarding.start("phone" if touch_on_pc else mode, self)
 	build_wall(Vector3(0, 0, -3), Vector3(0, 0, 1))
 	for i in 4:
 		spawn("ball", Vector3(-1.5 + i, 1.0, -1.5))
 	history.clear() # стартовая сцена — не «действие игрока», отменять нечего
+	if OS.get_cmdline_user_args().has("--trailer"): # трейлер: игра показывает себя сама (trailer.gd)
+		var trailer: Node = load("res://scripts/trailer.gd").new()
+		trailer.name = "Trailer"
+		add_child(trailer)
 	_emit_status()
 
 
@@ -185,9 +231,25 @@ func select_kind(i: int) -> void:
 
 ## record — записать в историю отмены (стена/домино пишут одну общую запись сами).
 func spawn(kind: String, pos: Vector3, rot: Basis = Basis(), record := true) -> RigidBody3D:
+	if net.is_client(): # в сетевой игре предметы создаёт хост
+		net.req_spawn(kind, pos, rot)
+		return null
 	var list := get_tree().get_nodes_in_group("props")
 	# составные конструкции добавляют сразу несколько тел — освобождаем место под все
-	var need: int = {"ragdoll": 11, "seesaw": 2}.get(kind, 1)
+	var need: int = {"ragdoll": 11, "seesaw": 2, "sand": Sand.count()}.get(kind, 1)
+	if list.size() + need > max_props:
+		# сначала вытесняем обломки (осколки, доски ломких ящиков — они и так скоро исчезнут),
+		# и только потом старые предметы: иначе пачка взорванных ящиков стирала кегли и стену
+		var debris: Array[Node] = []
+		var rest: Array[Node] = []
+		for n in list:
+			var is_debris := n is RigidBody3D and not n.has_meta("kind") and not n.has_meta("contraption") \
+					and not n.has_meta("contraption_part") and not n.is_in_group("boss")
+			if is_debris:
+				debris.append(n)
+			else:
+				rest.append(n)
+		list = debris + rest
 	var i := 0
 	while list.size() - i + need > max_props and i < list.size():
 		list[i].remove_from_group("props") # иначе до конца кадра он ещё считается
@@ -207,12 +269,20 @@ func spawn(kind: String, pos: Vector3, rot: Basis = Basis(), record := true) -> 
 				memes.play_at("amogus", pos) # «Амогус»
 		"car":
 			bodies = [Contraptions.car(props_root, _ground_below(pos), rot)]
+			if record:
+				memes.play_at("train", pos) # гудок поезда
 		"balloon":
 			bodies = [Contraptions.balloon(props_root, pos)]
 		"super_balloon":
 			bodies = [Contraptions.super_balloon(props_root, pos)]
 		"seesaw":
 			bodies = Contraptions.seesaw(props_root, _ground_below(pos), rot)
+		"sand":
+			var grains := Sand.pour(props_root, pos + Vector3.UP * 0.1)
+			sfx.play("sand", pos, 0.8)
+			if record:
+				history.record_spawned(grains)
+			return grains[0]
 		"sheet":
 			var sh := Cloth.sheet(props_root, pos) # мягкое тело, не RigidBody3D
 			if record:
@@ -227,6 +297,8 @@ func spawn(kind: String, pos: Vector3, rot: Basis = Basis(), record := true) -> 
 			var body := Props.spawn(props_root, kind, pos, rot)
 			if record and body:
 				history.record_spawned([body])
+				if kind == "bottle":
+					memes.play_at("burp", pos)
 			return body
 	for b in bodies:
 		if b is RigidBody3D:
@@ -237,8 +309,13 @@ func spawn(kind: String, pos: Vector3, rot: Basis = Basis(), record := true) -> 
 
 
 func undo() -> void:
-	memes.play("wrong") # «Неверно, попробуй ещё раз»
-	status_changed.emit(history.undo(self))
+	if net.is_client():
+		net.req_simple("undo")
+		return
+	var text := history.undo(self)
+	# «Неверно, попробуй ещё раз»; если отменять нечего — «Но делать я этого, конечно, не буду»
+	memes.play("wont" if text == "Нечего отменять" else "wrong")
+	status_changed.emit(text)
 
 
 ## Только рыскание: -Z basis, спроецированная на пол (или Y, если «вперёд» смотрит вертикально).
@@ -261,6 +338,9 @@ func _ground_below(pos: Vector3) -> Vector3:
 
 
 func save_scene(slot := 1) -> void:
+	if net.is_client():
+		status_changed.emit("Сохраняет и загружает сцену только хост")
+		return
 	var ok := SaveLoad.save(get_tree(), slot)
 	if ok:
 		memes.play("samsung") # уведомление Samsung
@@ -268,14 +348,23 @@ func save_scene(slot := 1) -> void:
 
 
 func load_scene(slot := 1) -> void:
+	if net.is_client():
+		status_changed.emit("Сохраняет и загружает сцену только хост")
+		return
 	var n := SaveLoad.load_into(get_tree(), props_root, slot)
 	if n < 0:
 		status_changed.emit("Слот %d пуст" % slot)
 	else:
+		# старая история относится к прежней сцене: отмена вернула бы её предметы поверх загруженных
+		history.clear()
+		fx.clear_decals()
 		status_changed.emit("Загружено предметов: %d" % n)
 
 
 func build_wall(origin: Vector3, forward: Vector3) -> void:
+	if net.is_client():
+		net.req_simple("wall", origin, forward)
+		return
 	var f := Vector3(forward.x, 0, forward.z).normalized()
 	var right := f.cross(Vector3.UP)
 	var b := Basis.looking_at(f)
@@ -288,6 +377,9 @@ func build_wall(origin: Vector3, forward: Vector3) -> void:
 
 
 func build_dominoes(origin: Vector3, forward: Vector3) -> void:
+	if net.is_client():
+		net.req_simple("dominoes", origin, forward)
+		return
 	var f := Vector3(forward.x, 0, forward.z).normalized()
 	var b := Basis.looking_at(f)
 	var made: Array = []
@@ -300,26 +392,42 @@ func build_dominoes(origin: Vector3, forward: Vector3) -> void:
 
 
 func clear_all() -> void:
+	if net.is_client():
+		net.req_simple("clear")
+		return
 	history.record_removed(History.snapshot_of(get_tree().get_nodes_in_group("props")))
 	for p in get_tree().get_nodes_in_group("props"):
 		p.remove_from_group("props")
 		p.queue_free()
 	fx.clear_decals() # копоть от взрывов тоже убираем
+	memes.play("powers") # «Здесь наши полномочия всё»
 
 
 func toggle_gravity() -> void:
+	if net.is_client():
+		net.req_simple("gravity")
+		return
 	gravity_on = not gravity_on
+	if not gravity_on:
+		memes.play("magic")
 	PhysicsServer3D.area_set_param(get_world_3d().space, PhysicsServer3D.AREA_PARAM_GRAVITY, 9.8 if gravity_on else 0.0)
 	for p in get_tree().get_nodes_in_group("props"):
 		if p is RigidBody3D:
 			p.sleeping = false
 	_emit_status()
+	net.send_world()
 
 
 func toggle_slowmo() -> void:
+	if net.is_client():
+		net.req_simple("slowmo")
+		return
 	slowmo = not slowmo
+	if slowmo:
+		memes.play("not_now") # «Всё будет, но не сразу»
 	Engine.time_scale = 0.25 if slowmo else 1.0
 	_emit_status()
+	net.send_world()
 
 
 ## AR-режим: прячем небо и декор, пол становится невидимым «ловцом теней»,
@@ -546,9 +654,8 @@ func _add_static_box(size: Vector3, pos: Vector3, rot_deg: Vector3, color: Color
 	var bm := BoxMesh.new()
 	bm.size = size
 	mi.mesh = bm
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mi.material_override = mat
+	# общий материал площадки (тип по цвету, текстуры общие), а не свой на каждую коробку
+	mi.material_override = Playground.surface(color)
 	body.add_child(mi)
 	add_child(body)
 	decor.append(body)

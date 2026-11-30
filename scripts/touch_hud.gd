@@ -92,6 +92,8 @@ func _ready() -> void:
 
 	# --- основная панель справа ---
 	_grab_label = _add_button(_main, "Взять", _toggle_grab, MAIN_SIZE, 24)
+	# отпускание кнопки прекращает очередь из автомата
+	(_grab_label.get_parent() as TouchScreenButton).released.connect(func() -> void: player.fire_held = false)
 	_add_button(_main, "Бросить", player.throw_held, MAIN_SIZE, 24)
 	_add_button(_main, "Создать", player.spawn_selected, MAIN_SIZE, 24)
 	_add_button(_main, "Толкнуть", player.push, MAIN_SIZE, 24)
@@ -130,6 +132,8 @@ func _ready() -> void:
 	_add_button(_more, "Гравитация", func() -> void: player.sandbox.toggle_gravity(), MORE_SIZE)
 	_add_button(_more, "Замедл.", func() -> void: player.sandbox.toggle_slowmo(), MORE_SIZE)
 	_tool_label = _add_button(_more, "Инструмент", player.cycle_tool, MORE_SIZE, 18)
+	_add_button(_more, "Оружие", player.cycle_weapon, MORE_SIZE)
+	_add_button(_more, "Сеть", func() -> void: player.sandbox.net.toggle_panel(), MORE_SIZE)
 	_add_button(_more, "Отсоединить", player.unjoin_target, MORE_SIZE)
 	_add_button(_more, "Сохранить", func() -> void: player.sandbox.save_scene(), MORE_SIZE)
 	_add_button(_more, "Загрузить", _load_scene, MORE_SIZE)
@@ -154,9 +158,9 @@ func _process(_delta: float) -> void:
 
 
 func set_status(text: String) -> void:
-	var changed := _status.text != text
+	# тост — и на повтор того же текста (второе «Сохранено», вторая «Отмена»): иначе действие будто не сработало
 	_status.text = text
-	if changed and not text.is_empty() and not text.begins_with("Предмет:"):
+	if not text.is_empty() and not text.begins_with("Предмет:"):
 		_show_toast(text)
 
 

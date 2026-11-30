@@ -27,8 +27,8 @@ extends RigidBody3D
 ## материала "Mesh" (подсветили бы все бутылки сразу). Поэтому у бутылки нет подсветки/сохранения цвета,
 ## размеры для water.gd — в meta "water_rv". У стекла "Mesh" — деревянная рама (свой материал).
 ##
-## Прозрачность (Mobile): TRANSPARENCY_ALPHA, depth_draw OPAQUE_ONLY (по умолчанию, без записи глубины),
-## cull back. Объекты сортируются по расстоянию целиком, а меши выпуклые (у бутылки внутренние торцы
+## Прозрачность (Mobile): свой шейдер GLASS_SHADER — blend_mix, depth_draw_opaque (без записи глубины),
+## cull back; без SCREEN_TEXTURE/DEPTH_TEXTURE (дорого на Quest): френель, кромки и блик — чистая арифметика. Объекты сортируются по расстоянию целиком, а меши выпуклые (у бутылки внутренние торцы
 ## частей вырезаны) — с отсечением задних граней самопересечений нет. DEPTH_DRAW_ALWAYS не берём:
 ## стекло писало бы глубину и «съедало» пыль/осколки, нарисованные позже за ним.
 ## Тени: стекло не отбрасывает (непрозрачная тень от прозрачного выглядит неправильно), рама — да.
@@ -68,6 +68,60 @@ const P_FRAME_W := 0.03
 const P_FRAME_D := 0.025
 const FRAME_COLOR := Color(0.36, 0.25, 0.15)
 
+## Стекло: френелевская прозрачность (в лоб почти прозрачно, к краям силуэта — плотнее и отражает),
+## «толщина» (кромка у рамы, дно и венчик бутылки, грани скола осколков) — зеленее и плотнее,
+## студийная полоса блика на изогнутом стекле. Сэмплов текстур нет.
+const GLASS_SHADER := """
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, specular_schlick_ggx;
+uniform vec3 tint : source_color = vec3(0.85, 0.95, 1.0);
+uniform vec3 edge_tint : source_color = vec3(0.4, 0.66, 0.56); // цвет толстого стекла (оксид железа)
+uniform float base_alpha = 0.1; // в лоб
+uniform float rim_alpha = 0.75; // по краю силуэта
+uniform float rough = 0.05;
+uniform vec2 pane_half = vec2(0.0); // > 0 — стекло в раме: полуразмеры, кромка вдоль рамы
+uniform float bottle = 0.0; // 1 — толстое дно и венчик бутылки
+uniform float chips = 0.0; // 1 — осколок: светлые грани скола
+uniform float streak = 0.0; // сила вертикальной полосы блика (изогнутое стекло)
+varying vec3 v_lp;
+varying vec3 v_ln;
+void vertex() {
+	v_lp = VERTEX;
+	v_ln = NORMAL;
+}
+void fragment() {
+	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0); // Шлик, F0 стекла ≈ 0.04
+	float thick = 0.0;
+	if (pane_half.x > 0.0) {
+		vec2 ed = pane_half - abs(v_lp.xy);
+		thick = (1.0 - smoothstep(0.0, 0.03, min(ed.x, ed.y))) * 0.8;
+	}
+	if (bottle > 0.0) {
+		thick = max(1.0 - smoothstep(-0.15, -0.128, v_lp.y), smoothstep(0.138, 0.15, v_lp.y));
+	}
+	if (chips > 0.0) {
+		thick = max(thick, 1.0 - abs(normalize(v_ln).z)); // торцы призмы — «зелёный» скол
+	}
+	// вертикальный световой короб, отражённый в цилиндре: полоса по x нормали в пространстве вида
+	float st = 0.0;
+	if (streak > 0.0) {
+		float sx = NORMAL.x;
+		st = (smoothstep(0.38, 0.48, sx) * (1.0 - smoothstep(0.56, 0.68, sx))
+			+ 0.5 * smoothstep(-0.62, -0.55, sx) * (1.0 - smoothstep(-0.5, -0.44, sx))) * streak;
+	}
+	vec3 col = mix(tint, edge_tint, thick);
+	ALBEDO = col * (1.0 - 0.3 * fres); // на краях виден не цвет, а отражение
+	METALLIC = 0.0;
+	ROUGHNESS = rough;
+	SPECULAR = 0.9; // яркие блики/отражения неба при почти прозрачном albedo
+	EMISSION = mix(vec3(1.0), col, 0.25) * (st * 0.45);
+	RIM = 0.25;
+	RIM_TINT = 0.6;
+	ALPHA = clamp(max(mix(base_alpha, rim_alpha, fres), thick * 0.65) + st * 0.35, 0.0, 0.95);
+}
+"""
+
 ## Хук для bomb.gd: она пишет сюда min(fuse, 0.15). Само стекло не взрывается.
 var fuse := INF:
 	set = _set_fuse
@@ -82,6 +136,7 @@ var _threshold := BOTTLE_BREAK
 ## Общие ресурсы на все экземпляры
 static var _mats := {} # вид -> материал стекла
 static var _shard_mats := {} # вид -> материал осколков (чуть плотнее, иначе их не видно)
+static var _shader: Shader
 static var _bottle_mesh: ArrayMesh
 static var _bottle_shapes: Array[CylinderShape3D] = []
 static var _pane_mesh: BoxMesh
@@ -209,7 +264,7 @@ func _shatter(lin: Vector3, ang: Vector3) -> void:
 	var cap: Variant = scene.get("max_props") if scene else null
 	if typeof(cap) == TYPE_INT:
 		n = clampi(int(cap) - get_tree().get_node_count_in_group("props") + 1, 3, n)
-	var mat: StandardMaterial3D = _get_shard_mat(kind)
+	var mat: ShaderMaterial = _get_shard_mat(kind)
 	if kind == BOTTLE:
 		# по кольцам вдоль корпуса, на поверхности цилиндра; осколок лежит в касательной плоскости
 		for i in n:
@@ -238,7 +293,7 @@ func _shatter(lin: Vector3, ang: Vector3) -> void:
 			_spawn_one(parent, xf, local, b, Vector3(0, 0, side), 1 + randi() % 2, lin, ang, mat)
 	var sfx = get_tree().get_first_node_in_group("sfx")
 	if sfx:
-		sfx.play("metal", pos, 1.0, 0.2) # мягкая (высокая) версия металла — звон
+		sfx.play("glass", pos, 1.0) # звон разбитого стекла
 	var fx = get_tree().get_first_node_in_group("fx")
 	if fx:
 		fx.burst("dust", pos, Vector3.UP, 0.6, Color(1, 1, 1, 1))
@@ -247,14 +302,14 @@ func _shatter(lin: Vector3, ang: Vector3) -> void:
 
 
 func _spawn_one(parent: Node, xf: Transform3D, local: Vector3, b: Basis, out: Vector3, size_i: int,
-		lin: Vector3, ang: Vector3, mat: StandardMaterial3D) -> void:
+		lin: Vector3, ang: Vector3, mat: ShaderMaterial) -> void:
 	var world_off := xf.basis * local
 	var vel := lin + ang.cross(world_off) + xf.basis * out * randf_range(0.3, 1.2)
 	vel += Vector3(randf_range(-1, 1), randf_range(0, 1), randf_range(-1, 1)) * SHARD_SPREAD
 	_spawn_shard(parent, Transform3D(xf.basis * b, xf.origin + world_off), size_i, vel, ang, mat)
 
 
-func _spawn_shard(parent: Node, t: Transform3D, size_i: int, vel: Vector3, ang: Vector3, mat: StandardMaterial3D) -> void:
+func _spawn_shard(parent: Node, t: Transform3D, size_i: int, vel: Vector3, ang: Vector3, mat: ShaderMaterial) -> void:
 	_ensure_shards()
 	var s := SHARD_SIZES[size_i]
 	var shard := RigidBody3D.new()
@@ -281,28 +336,44 @@ func _spawn_shard(parent: Node, t: Transform3D, size_i: int, vel: Vector3, ang: 
 	tw.tween_callback(shard.queue_free)
 
 
-static func _glass_mat(k: String) -> StandardMaterial3D:
+static func _glass_mat(k: String) -> ShaderMaterial:
 	if not _mats.has(k):
-		_mats[k] = _make_glass(k, 0.25)
+		_mats[k] = _make_glass(k, false)
 	return _mats[k]
 
 
-static func _get_shard_mat(k: String) -> StandardMaterial3D:
+static func _get_shard_mat(k: String) -> ShaderMaterial:
 	if not _shard_mats.has(k):
-		_shard_mats[k] = _make_glass(k, 0.45)
+		_shard_mats[k] = _make_glass(k, true)
 	return _shard_mats[k]
 
 
-static func _make_glass(k: String, alpha: float) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	var c := Color(0.62, 0.9, 0.6) if k == BOTTLE else Color(0.82, 0.93, 1.0)
-	c.a = alpha
-	m.albedo_color = c
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.cull_mode = BaseMaterial3D.CULL_BACK
-	m.roughness = 0.05
-	m.metallic = 0.0
-	m.metallic_specular = 0.9 # яркие блики/отражения неба при почти прозрачном albedo
+## Один шейдер на всё стекло, отличия — в параметрах материала (материалов всего 4).
+static func _make_glass(k: String, shard: bool) -> ShaderMaterial:
+	if _shader == null:
+		_shader = Shader.new()
+		_shader.code = GLASS_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = _shader
+	if k == BOTTLE:
+		# бутылочное зелёное: плотнее оконного, толстое стекло почти бутылочно-тёмное
+		m.set_shader_parameter(&"tint", Color(0.5, 0.84, 0.5))
+		m.set_shader_parameter(&"edge_tint", Color(0.16, 0.42, 0.2))
+		m.set_shader_parameter(&"base_alpha", 0.4 if shard else 0.26)
+		m.set_shader_parameter(&"rim_alpha", 0.85)
+		m.set_shader_parameter(&"rough", 0.04)
+		m.set_shader_parameter(&"bottle", 0.0 if shard else 1.0)
+		m.set_shader_parameter(&"streak", 0.6 if shard else 1.0)
+	else:
+		# оконное: в лоб почти невидимо, лёгкая голубизна, кромка у рамы зеленеет
+		m.set_shader_parameter(&"tint", Color(0.85, 0.95, 1.0))
+		m.set_shader_parameter(&"edge_tint", Color(0.42, 0.68, 0.58))
+		m.set_shader_parameter(&"base_alpha", 0.32 if shard else 0.09)
+		m.set_shader_parameter(&"rim_alpha", 0.8 if shard else 0.7)
+		m.set_shader_parameter(&"rough", 0.07)
+		m.set_shader_parameter(&"pane_half", Vector2.ZERO if shard else Vector2(P_SIZE.x, P_SIZE.y) * 0.5)
+		m.set_shader_parameter(&"streak", 0.6 if shard else 0.0) # плоскому стеклу полоса не к лицу: вспыхивало бы целиком
+	m.set_shader_parameter(&"chips", 1.0 if shard else 0.0)
 	return m
 
 

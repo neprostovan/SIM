@@ -31,39 +31,60 @@ func explode() -> void:
 	var _mm = get_tree().get_first_node_in_group("memes")
 	if _mm:
 		_mm.play_at("attacked", global_position) # «На нас напали!»
+	var ex: Array[RID] = [get_rid()]
+	detonate(self, global_position, ex)
+	queue_free()
+
+
+## Взрыв в точке pos: ударная волна по телам, цепная реакция, звук, огонь, копоть. node — любой узел
+## в дереве (нужен мир и группы), exclude — RID самого источника. Его же зовут ракеты и гранаты
+## (weapons.gd); player_dmg > 0 — урон игрокам и боссу в эпицентре (у обычной бомбы 0: песочница).
+static func detonate(node: Node3D, pos: Vector3, exclude: Array[RID], radius := RADIUS, power := POWER, player_dmg := 0.0) -> void:
+	var tree := node.get_tree()
 	var q := PhysicsShapeQueryParameters3D.new()
 	var sphere := SphereShape3D.new()
-	sphere.radius = RADIUS
+	sphere.radius = radius
 	q.shape = sphere
-	q.transform = Transform3D(Basis(), global_position)
-	q.exclude = [get_rid()]
+	q.transform = Transform3D(Basis(), pos)
+	q.exclude = exclude
 	# fx без типа: методы fx.gd (blast, queue_impulse). Вспышка/волна/копоть — пулы в fx, тут ничего не создаём.
-	var fx = get_tree().get_first_node_in_group("fx")
-	for hit in get_world_3d().direct_space_state.intersect_shape(q, 128):
-		var body := hit["collider"] as RigidBody3D
+	var fx = tree.get_first_node_in_group("fx")
+	var seen := {} # тело с несколькими формами (машинка, бутылка) приходит по разу на форму — толкаем один раз
+	for hit in node.get_world_3d().direct_space_state.intersect_shape(q, 128):
+		var col: Object = hit["collider"]
+		if col == null or seen.has(col):
+			continue
+		seen[col] = true
+		if player_dmg > 0.0 and col is Node3D and col.has_method("take_damage"):
+			var pd: Vector3 = (col as Node3D).global_position + Vector3.UP * 0.9 - pos
+			var pk := 1.0 - clampf(pd.length() / radius, 0.0, 1.0)
+			if pk > 0.0:
+				col.take_damage(player_dmg * pk, (pd.normalized() + Vector3.UP * 0.4) * power * 0.6 * pk)
+		var body := col as RigidBody3D
 		if body == null:
 			continue
-		var d := body.global_position - global_position
+		var d := body.global_position - pos
 		var dist := d.length()
 		var delay := dist / WAVE_SPEED # волна доходит до дальних тел позже
 		# цепная реакция — и для замороженных бомб (их фитиль всё равно тикает); соседи рвутся, когда их накроет волна
-		if body.has_method("explode"):
+		if body.has_method("explode") and "fuse" in body:
 			body.set("fuse", minf(body.get("fuse"), 0.15 + delay))
 		if body.freeze:
 			continue
-		var k := 1.0 - clampf(dist / RADIUS, 0.0, 1.0)
+		var k := 1.0 - clampf(dist / radius, 0.0, 1.0)
 		var dir := (d + Vector3.UP * 0.5).normalized()
-		var imp := dir * POWER * k * body.mass
+		var imp := dir * power * k * body.mass
 		if fx:
 			fx.queue_impulse(body, imp, delay)
 		else:
 			body.sleeping = false
 			body.apply_central_impulse(imp)
-	var sfx = get_tree().get_first_node_in_group("sfx")
+	var net = tree.get_first_node_in_group("net")
+	if net:
+		net.broadcast_boom(pos, radius) # сетевая игра: клиентам — звук и вспышка
+	var sfx = tree.get_first_node_in_group("sfx")
 	if sfx:
-		sfx.play("explosion", global_position)
+		sfx.play("explosion", pos)
 	if fx:
-		fx.burst("explosion", global_position)
-		var ex: Array[RID] = [get_rid()]
-		fx.blast(global_position, RADIUS, ex)
-	queue_free()
+		fx.burst("explosion", pos)
+		fx.blast(pos, radius, exclude)

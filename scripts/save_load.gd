@@ -2,6 +2,12 @@ extends RefCounted
 ## Сохранение и загрузка сцены песочницы (JSON в user://).
 ##
 ## "wires": [[индекс A, индекс B, точка A, точка B, порт A, порт B], ...] — провода power.gd.
+## "links": связи инструментов (tools.gd) между предметами по их индексам в "props":
+##   {"type": "weld"|"motor", "a", "b" (-1 — мир), "xform": положение джоинта в осях тела A, "speed"? (мотор)}
+##   {"type": "rope", "a", "b" (-1 — мир), "pa": точка на A, "pb": точка на B (или мировая), "len"}
+##   Связи с деталями конструкций (рука манекена, колесо машинки) не сохраняются: у деталей нет индекса.
+##   магнит:          {"magnet": transform}
+##   простыня:        {"contraption": "sheet", "origin"} — только место, складки не сохраняются
 ## Формат одного предмета — item_to_dict / item_from_dict (их же использует history.gd для отмены):
 ##   обычный предмет: {"kind", "transform", "linear_velocity", "angular_velocity", "freeze", "color"?}
 ##   конструкция:     {"contraption": имя, "origin": transform, "color"? (машинка), "pose"? (манекен:
@@ -10,6 +16,8 @@ extends RefCounted
 const Props := preload("res://scripts/props.gd")
 const Contraptions := preload("res://scripts/contraptions.gd")
 const Fan := preload("res://scripts/fan.gd")
+const Tools := preload("res://scripts/tools.gd")
+const Cloth := preload("res://scripts/cloth.gd")
 
 const PATH_FMT := "user://sandbox_slot_%d.json"
 const VERSION := 1
@@ -44,11 +52,13 @@ static func save(tree: SceneTree, slot: int) -> bool:
 			if ia >= 0 and ib >= 0:
 				wires.append([ia, ib, _v_to_arr(w.local_a), _v_to_arr(w.local_b), w.port_a, w.port_b])
 
+	var links := _links_to_array(tree, index)
+
 	var f := FileAccess.open(_path(slot), FileAccess.WRITE)
 	if f == null:
 		push_warning("Не удалось открыть слот %d для записи" % slot)
 		return false
-	var ok := f.store_string(JSON.stringify({"version": VERSION, "props": items, "wires": wires}, "", false, true))
+	var ok := f.store_string(JSON.stringify({"version": VERSION, "props": items, "wires": wires, "links": links}, "", false, true))
 	f.close()
 	return ok
 
@@ -85,7 +95,65 @@ static func load_into(tree: SceneTree, parent: Node, slot: int) -> int:
 			if ia < 0 or ib < 0 or ia >= made.size() or ib >= made.size() or made[ia] == null or made[ib] == null:
 				continue
 			pw.connect_wire(made[ia], made[ib], _arr_to_v(w[2]), _arr_to_v(w[3]), int(w[4]), int(w[5]))
+	if typeof(data.get("links")) == TYPE_ARRAY:
+		_links_from_array(data["links"], made)
 	return count
+
+
+## Сварка, моторы и верёвки (группа Tools.LINK_GROUP) -> массив словарей. index: instance_id тела -> индекс.
+static func _links_to_array(tree: SceneTree, index: Dictionary) -> Array:
+	var out: Array = []
+	for n in tree.get_nodes_in_group(Tools.LINK_GROUP):
+		if n.is_queued_for_deletion() or not n.has_meta(Tools.LINK_KIND):
+			continue
+		var a: Variant = n.get_meta("tool_a", false)
+		var b: Variant = n.get_meta("tool_b", false)
+		if not is_instance_valid(a) or not index.has((a as Object).get_instance_id()):
+			continue
+		var ib := -1 # мир
+		if n.has_meta("tool_b"): # к миру meta нет: set_meta(…, null) её не создаёт
+			if not is_instance_valid(b) or not index.has((b as Object).get_instance_id()):
+				continue
+			ib = index[(b as Object).get_instance_id()]
+		var link := {"type": str(n.get_meta(Tools.LINK_KIND)), "a": index[(a as Object).get_instance_id()], "b": ib}
+		if n is Tools.RopeLink:
+			var r := n as Tools.RopeLink
+			link["pa"] = _v_to_arr(r.local_a)
+			link["pb"] = _v_to_arr(r.local_b)
+			link["len"] = r.length
+		elif n is Joint3D:
+			var j := n as Joint3D
+			link["xform"] = _t_to_arr((a as Node3D).global_transform.affine_inverse() * j.global_transform)
+			if j is HingeJoint3D:
+				link["speed"] = (j as HingeJoint3D).get_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY)
+		else:
+			continue
+		out.append(link)
+	return out
+
+
+## made: индекс предмета в файле -> тело (или null). Битые и неполные записи пропускаются.
+static func _links_from_array(links: Array, made: Array) -> void:
+	for l: Variant in links:
+		if typeof(l) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = l
+		var ia := int(d.get("a", -1))
+		var ib := int(d.get("b", -1))
+		if ia < 0 or ia >= made.size() or ib >= made.size():
+			continue
+		var a := made[ia] as RigidBody3D
+		var b: RigidBody3D = (made[ib] as RigidBody3D) if ib >= 0 else null
+		if a == null or (ib >= 0 and b == null) or a == b:
+			continue
+		match str(d.get("type", "")):
+			"weld":
+				Tools.make_weld(a, b, a.global_transform * _arr_to_t(d.get("xform", [])))
+			"motor":
+				Tools.make_motor(a, b, a.global_transform * _arr_to_t(d.get("xform", [])),
+						float(d.get("speed", Tools.MOTOR_SPEED)))
+			"rope":
+				Tools.make_rope(a, b, _arr_to_v(d.get("pa", [])), _arr_to_v(d.get("pb", [])), float(d.get("len", 1.0)))
 
 
 ## Один предмет группы "props" -> словарь. Пустой словарь — сохранять нечего: узел освобождён/удаляется,
@@ -118,6 +186,16 @@ static func item_to_dict(node: Variant) -> Dictionary:
 					arr.append(_t_to_arr(t))
 				citem["pose"] = arr
 		return citem
+	if n3 is SoftBody3D:
+		# простыня: сохраняем только место (середина между двумя противоположными углами), складки — нет
+		# (в дереве SoftBody3D заменяет PlaneMesh своим ArrayMesh; первая и последняя вершины — углы по диагонали)
+		var sb := n3 as SoftBody3D
+		var am := sb.mesh as ArrayMesh
+		var last := am.surface_get_array_len(0) - 1 if am and am.get_surface_count() > 0 else 0
+		var mid := (sb.get_point_transform(0) + sb.get_point_transform(maxi(last, 0))) * 0.5
+		return {"contraption": "sheet", "origin": _t_to_arr(Transform3D(Basis(), mid + Vector3.UP * 0.05))}
+	if n3.get_meta(Tools.MAGNET_META, false):
+		return {"magnet": _t_to_arr(n3.global_transform)}
 	var body := n3 as RigidBody3D
 	if body == null or not body.has_meta("kind"):
 		return {}
@@ -163,6 +241,8 @@ static func item_from_dict(parent: Node, d: Variant) -> Array:
 	if typeof(d) != TYPE_DICTIONARY or parent == null:
 		return []
 	var item: Dictionary = d
+	if item.has("magnet"):
+		return [Tools.make_magnet(parent, _arr_to_t(item["magnet"]))]
 	if item.has("contraption"):
 		var o := _arr_to_t(item.get("origin", []))
 		var made: Array = []
@@ -173,6 +253,7 @@ static func item_from_dict(parent: Node, d: Variant) -> Array:
 			"super_balloon": made = [Contraptions.super_balloon(parent, o.origin)]
 			"seesaw": made = Contraptions.seesaw(parent, o.origin, o.basis)
 			"fan": made = [Fan.create(parent, o.origin, o.basis)]
+			"sheet": return [Cloth.sheet(parent, o.origin)]
 			_: return []
 		if str(item["contraption"]) == "car" and not made.is_empty():
 			_apply_color(item, made[0] as Node)

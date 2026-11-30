@@ -18,6 +18,27 @@ var _rotor: Node3D
 var _zone: Area3D
 var _in_zone := {} # instance_id -> RigidBody3D
 
+## Общие материалы вентилятора. Не Materials.shared_material: поля (лак, шероховатость) правим после
+## создания, а общий материал Materials с тем же тинтом может достаться другому предмету.
+static var _mats := {}
+
+
+static func _build_mats() -> void:
+	var body := Materials.material(Materials.METAL, BODY_COLOR) # шлифованная сталь
+	body.roughness = 0.75
+	var blade := Materials.material(Materials.PLASTIC, BLADE_COLOR) # глянцевый пластик с лёгким ореолом по краю
+	blade.roughness = 0.3
+	blade.rim_enabled = true
+	blade.rim = 0.3
+	blade.rim_tint = 0.5
+	var accent := Materials.material(Materials.PAINT, ACCENT_COLOR) # крашеный мотор под лаком
+	accent.clearcoat_enabled = true
+	accent.clearcoat = 0.7
+	accent.clearcoat_roughness = 0.15
+	var hub := Materials.material(Materials.METAL, Color(0.85, 0.87, 0.9)) # хромированная втулка
+	hub.roughness = 0.45
+	_mats = {"body": body, "blade": blade, "accent": accent, "hub": hub}
+
 
 func _init() -> void:
 	add_to_group("props")
@@ -60,14 +81,17 @@ func _physics_process(_delta: float) -> void:
 		var d := clampf((rb.global_position - origin).dot(axis), 0.0, ZONE_SIZE.z)
 		var k := 1.0 - d / ZONE_SIZE.z
 		rb.sleeping = false
-		rb.apply_central_force(axis * strength * k)
+		# не больше ~4 g: иначе шарик (50 г) улетал как пуля и пробивал бортики
+		rb.apply_central_force(axis * minf(strength * k, rb.mass * 40.0))
 
 
 func _build() -> void:
-	# детали никто не перекрашивает — материалы общие на все вентиляторы
-	var mat_body := Materials.shared_material(Materials.METAL, BODY_COLOR)
-	var mat_blade := Materials.shared_material(Materials.PLASTIC, BLADE_COLOR)
-	var mat_accent := Materials.shared_material(Materials.PAINT, ACCENT_COLOR)
+	# детали никто не перекрашивает — материалы общие на все вентиляторы (свой кэш, см. _mats)
+	if _mats.is_empty():
+		_build_mats()
+	var mat_body: StandardMaterial3D = _mats["body"]
+	var mat_blade: StandardMaterial3D = _mats["blade"]
+	var mat_accent: StandardMaterial3D = _mats["accent"]
 	Materials.setup_body(self, Materials.METAL)
 	# основание и стойка (с коллизией)
 	_part(Vector3(0.5, 0.08, 0.5), Vector3(0, 0.04, 0), mat_body, true)
@@ -113,6 +137,14 @@ func _build() -> void:
 		blade.position = Vector3(0, 0.2, 0)
 		blade.rotation_degrees = Vector3(0, 25, 0)
 		pivot.add_child(blade)
+	# обтекатель-втулка в центре лопастей (крутится вместе с ротором)
+	var hub := MeshInstance3D.new()
+	hub.layers = Materials.PROP_LAYERS
+	hub.mesh = Meshes.cylinder(0.045, 0.055, 0.04, 12, 1)
+	hub.material_override = _mats["hub"]
+	Materials.lod(hub, Materials.RANGE_SMALL, false)
+	hub.rotation_degrees = Vector3(-90, 0, 0) # узкий торец вперёд (-Z)
+	_rotor.add_child(hub)
 	# зона обдува вперёд (-Z)
 	_zone = Area3D.new()
 	_zone.name = "Zone"

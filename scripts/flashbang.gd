@@ -69,10 +69,12 @@ func _push(pos: Vector3) -> void:
 	q.shape = sphere
 	q.transform = Transform3D(Basis(), pos)
 	q.exclude = [get_rid()]
+	var seen := {} # тело с несколькими формами приходит по разу на форму
 	for hit in get_world_3d().direct_space_state.intersect_shape(q, 32):
 		var b := hit["collider"] as RigidBody3D
-		if b == null or b.freeze:
+		if b == null or b.freeze or seen.has(b):
 			continue
+		seen[b] = true
 		var d := b.global_position - pos
 		var k := 1.0 - clampf(d.length() / PUSH_RADIUS, 0.0, 1.0)
 		b.sleeping = false

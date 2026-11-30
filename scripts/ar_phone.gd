@@ -40,7 +40,27 @@ void fragment() {
 }
 """
 
-const TILT_CORRECTION := 0.02 # насколько быстро гравитация гасит дрейф гироскопа
+## Постоянная времени, с которой гравитация гасит дрейф наклона гироскопа. В секундах, а не
+## «доля за кадр»: иначе при 30 к/с поправка вдвое медленнее, чем при 60 (≈ прежние 0.02 на 60 к/с).
+const TILT_TAU := 0.8
+## Без гироскопа наклон ведёт сама гравитация: поправка быстрая, она же сглаживает шум датчика.
+const TILT_TAU_NO_GYRO := 0.12
+const ACCEL_TAU := 0.15 # сглаживание акселерометра, когда датчика гравитации нет
+## Пауза между кадрами дольше этой — приложение сворачивали: гироскоп за это время
+## интегрировать нельзя (взгляд улетит), наклон берём заново из гравитации.
+const RESUME_GAP := 0.5
+## cos угла между ожидаемой и измеренной гравитацией, меньше которого это уже не дрейф,
+## а смена системы координат датчиков (экран перевернулся на 180°) — исправляем сразу.
+const FLIP_DOT := 0.3
+## Оценка смещения нуля гироскопа (оно и даёт медленный уход взгляда вбок):
+## учимся, только когда телефон неподвижен STILL_TIME подряд.
+const STILL_RATE := 0.02 # рад/с (~1.1°/с)
+const STILL_TIME := 1.5
+const STILL_TILT := 0.0175 # рад: гравитация за окно не ушла больше чем на 1°
+const BIAS_MAX := 0.03 # больше — это не смещение нуля, а движение
+const NO_GYRO_NOTICE := 3.0
+const NO_FEED_NOTICE := 2.0
+const CAMERA_PERMISSION := "android.permission.CAMERA"
 const MAX_FEED_WIDTH := 1920
 
 var camera: Camera3D
@@ -50,6 +70,10 @@ var pitch_offset := 0.0 # только для ПК, где нет датчико
 var bg_rotation := 0
 ## false — только ориентация по датчикам (VR в телефоне): без фона камеры и без запроса разрешения.
 var use_camera_feed := true
+## Упреждение взгляда по угловой скорости, с: компенсирует задержку «датчик → экран».
+## Работает только без фона камеры (VR): в AR кадр камеры сам запаздывает, и упреждение
+## лишь увеличило бы расхождение предметов с фоном.
+var predict_time := 0.016
 
 var _orientation := Basis()
 var _sensors_ready := false
@@ -59,6 +83,18 @@ var _gyro_score := 0
 var _gyro_decided := false
 var _prev_gravity := Vector3.ZERO
 var _last_usec := 0
+var _resync := false # после паузы приложения: наклон заново из гравитации
+var _rate := Vector3.ZERO # угловая скорость в осях телефона (знак и смещение нуля уже учтены)
+var _gyro_seen := false # гироскоп хоть раз отдал не ноль
+var _no_gyro_t := 0.0
+var _gyro_bias := Vector3.ZERO
+var _still_t := 0.0
+var _still_sum := Vector3.ZERO
+var _still_n := 0
+var _still_g := Vector3.ZERO
+var _accel_lp := Vector3.ZERO
+var _camera_started := false
+var _no_feed_t := -1.0 # >= 0 — ждём появления камеры, потом сообщаем, что её нет
 
 var _feed: CameraFeed
 var _bg_layer: CanvasLayer
@@ -92,11 +128,32 @@ func _ready() -> void:
 func _start() -> void:
 	if not is_inside_tree():
 		return # AR выключили в том же кадре — камеру не включаем
-	if OS.get_name() == "Android" and not OS.request_permission("android.permission.CAMERA"):
-		get_tree().on_request_permissions_result.connect(_on_permission)
+	if OS.get_name() == "Android" and not OS.request_permission(CAMERA_PERMISSION):
+		if not get_tree().on_request_permissions_result.is_connected(_on_permission):
+			get_tree().on_request_permissions_result.connect(_on_permission)
 		info.emit("Разрешите доступ к камере")
 		return
 	_start_camera()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_RESUMED:
+		_resync = true
+		if use_camera_feed and is_inside_tree():
+			_resume_camera.call_deferred()
+
+
+## Возврат в приложение: камеру могли разрешить в настройках системы (после отказа «навсегда»
+## ответ на запрос не приходит), а включённый поток система могла остановить.
+func _resume_camera() -> void:
+	if not is_inside_tree() or _bg_mat == null:
+		return
+	if _feed == null:
+		if not _camera_started and OS.get_name() == "Android" \
+				and CAMERA_PERMISSION in OS.get_granted_permissions():
+			_start_camera()
+	elif not _feed.feed_is_active:
+		_feed.feed_is_active = true
 
 
 func _exit_tree() -> void:
@@ -121,10 +178,26 @@ func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()
 	var dt := (now - _last_usec) / 1000000.0
 	_last_usec = now
+	var gap := dt > RESUME_GAP
+	if gap:
+		_resync = true
 	_update_orientation(dt)
 	if camera:
-		camera.basis = Basis(Vector3.UP, yaw_offset) * _orientation * Basis(Vector3.RIGHT, pitch_offset)
+		var view := _orientation
+		if not use_camera_feed and predict_time > 0.0:
+			var speed := _rate.length()
+			if speed > 0.0001:
+				view = view * Basis(_rate / speed, speed * predict_time)
+		camera.basis = Basis(Vector3.UP, yaw_offset) * view * Basis(Vector3.RIGHT, pitch_offset)
 	_update_background_size()
+	if _no_feed_t >= 0.0 and not gap:
+		# камеры на Android появляются в списке не сразу — «не найдена» говорим, только подождав
+		_no_feed_t += dt
+		if _feed != null:
+			_no_feed_t = -1.0
+		elif _no_feed_t >= NO_FEED_NOTICE:
+			_no_feed_t = -1.0
+			info.emit("Камера не найдена: фон чёрный")
 
 
 ## Поворот пальцем: на телефоне подгоняет направление, на ПК заменяет датчики.
@@ -150,9 +223,10 @@ func cycle_bg_rotation() -> void:
 # --- Ориентация ---
 
 func _update_orientation(dt: float) -> void:
-	var g := Input.get_gravity()
+	_rate = Vector3.ZERO
+	var g := _read_gravity(dt)
 	if g.length() < 0.5:
-		return # датчиков нет (ПК)
+		return # датчиков нет (ПК) или они временно молчат — держим последнюю ориентацию
 
 	if not _sensors_ready:
 		# Godot отдаёт гравитацию «вниз»; переворачиваем, только если явно смотрит вверх
@@ -161,16 +235,97 @@ func _update_orientation(dt: float) -> void:
 			return # телефон лежит — ждём, пока поднимут
 		_gravity_sign = -1.0 if g.y > 0.5 * g.length() else 1.0
 		_sensors_ready = true
+		_resync = false
 		_prev_gravity = g
 		_align_to_gravity(g * _gravity_sign, 1.0)
 		return
 
+	var gs := g * _gravity_sign
+	if _resync:
+		# приложение было свёрнуто: что делал телефон, неизвестно. Направление «вперёд»
+		# сохраняем, наклон берём из гравитации (и заодно проверяем переворот экрана).
+		_resync = false
+		_prev_gravity = g
+		_reset_still(g)
+		_snap_to_gravity(gs)
+		return
+
 	var w := Input.get_gyroscope()
 	_detect_gyro_sign(g, w, dt)
-	if w.length() > 0.0001:
-		_orientation = _orientation * Basis(w.normalized(), w.length() * dt * _gyro_sign)
-	_align_to_gravity(g * _gravity_sign, TILT_CORRECTION)
+	if not _gyro_seen:
+		if w != Vector3.ZERO:
+			_gyro_seen = true
+		elif _no_gyro_t >= 0.0:
+			_no_gyro_t += dt
+			if _no_gyro_t >= NO_GYRO_NOTICE:
+				_no_gyro_t = -1.0 # сообщаем один раз
+				info.emit("Гироскопа нет: наклон по акселерометру, поворот — пальцем")
+	if _gyro_seen:
+		_learn_gyro_bias(g, w, dt)
+		var rate := w - _gyro_bias
+		var speed := rate.length()
+		if speed > 0.0001:
+			_orientation = _orientation * Basis(rate / speed, speed * dt * _gyro_sign)
+			_rate = rate * _gyro_sign
+
+	if (_orientation * gs).normalized().dot(Vector3.DOWN) < FLIP_DOT:
+		_snap_to_gravity(gs)
+	else:
+		var tau := TILT_TAU if _gyro_seen else TILT_TAU_NO_GYRO
+		_align_to_gravity(gs, 1.0 - exp(-dt / tau))
 	_orientation = _orientation.orthonormalized()
+
+
+## Гравитация в осях телефона. Отдельного датчика гравитации может не быть (обычно вместе
+## с гироскопом) — тогда берём сглаженный акселерометр: в покое он показывает то же самое.
+func _read_gravity(dt: float) -> Vector3:
+	var g := Input.get_gravity()
+	if g.length() >= 0.5:
+		return g
+	var a := Input.get_accelerometer()
+	if a.length() < 0.5:
+		return Vector3.ZERO
+	if _accel_lp == Vector3.ZERO or _resync or dt <= 0.0:
+		_accel_lp = a
+	else:
+		_accel_lp = _accel_lp.lerp(a, 1.0 - exp(-dt / ACCEL_TAU))
+	return _accel_lp
+
+
+## Большое расхождение с гравитацией — не дрейф. Обычная причина: экран перевернулся на 180°
+## (ориентация «альбомная по датчику»), и Android стал отдавать датчики в новых осях экрана:
+## X и Y сменили знак. Тогда доворачиваем оценку вокруг оси взгляда — направление взгляда
+## не меняется, и картинка не «переваливается» секунду через бок. Иначе — просто выравниваем.
+func _snap_to_gravity(g_device: Vector3) -> void:
+	if (_orientation * g_device).normalized().dot(Vector3.DOWN) < FLIP_DOT:
+		var flipped := _orientation * Basis(Vector3.BACK, PI)
+		if (flipped * g_device).normalized().dot(Vector3.DOWN) > 0.8:
+			_orientation = flipped
+	_align_to_gravity(g_device, 1.0)
+	_orientation = _orientation.orthonormalized()
+
+
+## Смещение нуля гироскопа: пока телефон неподвижен (скорость мала и гравитация не уходит),
+## среднее показание — это и есть смещение. Вычитаем его, и взгляд перестаёт медленно уплывать.
+func _learn_gyro_bias(g: Vector3, w: Vector3, dt: float) -> void:
+	if w.length() > STILL_RATE or _still_g == Vector3.ZERO \
+			or g.normalized().angle_to(_still_g) > STILL_TILT:
+		_reset_still(g)
+		return
+	_still_t += dt
+	_still_sum += w
+	_still_n += 1
+	if _still_t >= STILL_TIME:
+		# наполовину к новому среднему: одно неудачное окно (очень медленный поворот) не испортит оценку
+		_gyro_bias = _gyro_bias.lerp(_still_sum / _still_n, 0.5).limit_length(BIAS_MAX)
+		_reset_still(g)
+
+
+func _reset_still(g: Vector3) -> void:
+	_still_t = 0.0
+	_still_sum = Vector3.ZERO
+	_still_n = 0
+	_still_g = g.normalized()
 
 
 ## Поворачивает оценку так, чтобы измеренная гравитация смотрела вниз мира.
@@ -205,15 +360,18 @@ func _detect_gyro_sign(g: Vector3, w: Vector3, dt: float) -> void:
 # --- Камера ---
 
 func _on_permission(permission: String, granted: bool) -> void:
-	if permission != "android.permission.CAMERA" or not is_inside_tree():
+	if permission != CAMERA_PERMISSION or not is_inside_tree():
 		return
 	if granted:
 		_start_camera()
 	else:
-		info.emit("Без камеры AR не работает")
+		# взгляд по датчикам и сцена работают и без камеры — только фон остаётся чёрным;
+		# после разрешения в настройках камера включится сама при возврате в приложение
+		info.emit("Нет доступа к камере: фон чёрный. Разрешите камеру в настройках приложения")
 
 
 func _start_camera() -> void:
+	_camera_started = true
 	if not CameraServer.camera_feeds_updated.is_connected(_pick_feed):
 		CameraServer.camera_feeds_updated.connect(_pick_feed)
 	CameraServer.monitoring_feeds = true
@@ -231,8 +389,10 @@ func _pick_feed() -> void:
 	if best == null and CameraServer.get_feed_count() > 0:
 		best = CameraServer.get_feed(0)
 	if best == null:
-		info.emit("Камера не найдена")
+		if _no_feed_t < 0.0:
+			_no_feed_t = 0.0 # сообщит _process, если камера так и не появится
 		return
+	_no_feed_t = -1.0
 	_feed = best
 	_select_format()
 	_feed.format_changed.connect(_setup_textures)

@@ -78,7 +78,11 @@ func _init() -> void:
 	mi.name = "Mesh"
 	mi.mesh = _box_mesh
 	# свой материал на экземпляр: save_load.gd восстанавливает в него цвет
-	mi.material_override = Materials.material(Materials.WOOD, LIGHT)
+	var wood := Materials.material(Materials.WOOD, LIGHT)
+	# сдвиг текстуры на экземпляр: волокна у соседних ящиков не повторяются один в один (бесплатно —
+	# материал и так свой; uv не сохраняется, это только вид)
+	wood.uv1_offset = Vector3(randf(), randf(), 0.0)
+	mi.material_override = wood
 	Materials.lod(mi, Materials.RANGE_MEDIUM)
 	add_child(mi)
 
@@ -147,7 +151,9 @@ func explode() -> void:
 
 func _set_fuse(value: float) -> void:
 	if value < INF:
-		_blast_steps = BLAST_WINDOW
+		# как в glass.gd: bomb.gd пишет 0.15 + задержка волны, импульс приходит через эту задержку —
+		# окно должно её покрыть, иначе ящик дальше ~1,3 м взрыв не ломал
+		_blast_steps = maxi(_blast_steps, BLAST_WINDOW + ceili(value * Engine.physics_ticks_per_second))
 	fuse = INF
 
 
@@ -228,7 +234,8 @@ func _spawn_shard(parent: Node, t: Transform3D, size: Vector3, vel: Vector3, ang
 	tw.tween_callback(shard.queue_free)
 
 
-## Каркас: 12 тёмных реек по рёбрам ящика, одним мешем (один draw call).
+## Каркас: 12 тёмных реек по рёбрам ящика, щели между досками и диагональные укосины на боковых
+## гранях — всё одним общим мешем (один draw call, ~400 треугольников на все детали).
 static func _get_frame_mesh() -> ArrayMesh:
 	if _frame_mesh:
 		return _frame_mesh
@@ -248,6 +255,38 @@ static func _get_frame_mesh() -> ArrayMesh:
 				p[u] = su * off
 				p[w] = sw * off
 				st.append_from(bm, 0, Transform3D(Basis(), p))
+	# по граням: ось нормали a, ось длины досок b (вдоль волокон текстуры WOOD: u box-проекции Meshes),
+	# поперечная ось c. Высоты над гранью (наружу): щель 0.002 < укосина 0.005 < рейка 0.006 — без мерцания
+	var inner := SIZE - 2.0 * t + 0.012 # просвет между рейками
+	for a in 3:
+		var b := 0 if a != 0 else 2
+		var c := 3 - a - b
+		for s in [-1.0, 1.0]:
+			# две тёмные щели -> три доски на грани
+			var seam := BoxMesh.new()
+			var ss := Vector3.ZERO
+			ss[a] = 0.004
+			ss[b] = inner
+			ss[c] = 0.01
+			seam.size = ss
+			for k in [-1.0, 1.0]:
+				var p := Vector3.ZERO
+				p[a] = s * SIZE * 0.5
+				p[c] = k * inner / 6.0
+				st.append_from(seam, 0, Transform3D(Basis(), p))
+			if a == 1:
+				continue # крышка и дно — без укосины
+			var brace := BoxMesh.new()
+			var bs := Vector3.ZERO
+			bs[a] = 0.007
+			bs[b] = inner * sqrt(2.0)
+			bs[c] = 0.045
+			brace.size = bs
+			var axis := Vector3.ZERO
+			axis[a] = 1.0
+			var p2 := Vector3.ZERO
+			p2[a] = s * (SIZE * 0.5 + 0.0015)
+			st.append_from(brace, 0, Transform3D(Basis(axis, s * PI * 0.25), p2))
 	_frame_mesh = st.commit()
 	return _frame_mesh
 

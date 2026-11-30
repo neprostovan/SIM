@@ -1,7 +1,8 @@
 extends Node
 ## Мем-звуки на события (файлы пользователя в res://music, они же играют на радио):
 ##   «есть пробитие» — разбилось стекло / ломкий ящик; Samsung — сохранение сцены;
-##   сигма-кот — страйк в боулинге и «десятка» в мишени; музыка полёта — игрок выше 100 м.
+##   сигма-кот — страйк в боулинге и «десятка» в мишени; музыка полёта — игрок выше 100 м;
+##   остальные — см. комментарии в SOUNDS (босс, гибель, очистка, гравитация, замедление, оружие).
 ## Узел в группе "memes", создаёт main.gd. Кулдауны, чтобы цепочка взрывов не превращалась в кашу.
 
 const SOUNDS := {
@@ -15,7 +16,27 @@ const SOUNDS := {
 	"wrong": "res://music/wrong-try-again.mp3",
 	"amogus": "res://music/amogus.mp3",
 	"flashbang": "res://music/flashbang.mp3",
+	"meat": "res://music/come-on-meat.mp3", # «Давай, мясо!» — появился босс
+	"serious": "res://music/a-serious-moment-has-come-or-slept.mp3", # вторая фаза босса
+	"tututu": "res://music/tutututu-meme-demotivator.mp3", # игрок погиб
+	"powers": "res://music/here-our-powers-are-all.mp3", # «Очистить всё»
+	"magic": "res://music/magic.mp3", # гравитация выключена
+	"not_now": "res://music/everything-will-be-but-not-immediately.mp3", # замедление времени
+	"wont": "res://music/but-of-course-i-wont-do-that.mp3", # нечего отменять
+	"dump": "res://music/when-an-unexpected-thing-happened-and-you-need-to-dump.mp3", # упал за край
+	"fuss": "res://music/want-to-make-a-fuss.mp3", # достал оружие
+	"adjara": "res://music/adjara-guju.mp3", # выстрел из базуки
+	"train": "res://music/gudok-poezda.mp3", # гудок поезда — появилась машинка
+	"rip": "res://music/onionioni-rip-oliver-tree.mp3", # удалён манекен
+	"burp": "res://music/imbo-otryzhka.mp3", # появилась бутылка
+	"tsar": "res://music/vy-pozvonili-tsariu-batiushke.mp3", # «Вы позвонили царю-батюшке» — подключение в сетевой игре
+	"regret": "res://music/okh-zria-ia-tuda-polez.mp3", # «Ох, зря я туда полез» — здоровья осталось мало
+	"camper": "res://music/chity-ban-kemperstvo-ban.mp3", # «Читы — бан, кемперство — бан» — взята снайперка
+	"scream": "res://music/aaaa-e-lutador.mp3", # крик — игрок упал за край и летит в бездну
 }
+## Свой кулдаун (с) для звуков, которые иначе звучали бы слишком часто
+const LONG_COOLDOWN := {"adjara": 12.0, "fuss": 20.0, "magic": 6.0, "not_now": 6.0, "powers": 6.0,
+	"train": 8.0, "burp": 8.0, "tsar": 5.0, "regret": 15.0, "camper": 20.0, "scream": 4.0, "rip": 6.0}
 const COOLDOWN := 2.5 # с между одинаковыми мемами
 const FLIGHT_ON := 100.0 # м — включить музыку полёта
 const FLIGHT_OFF := 80.0 # м — выключить (гистерезис)
@@ -84,7 +105,7 @@ func _ready_again(name: String) -> bool:
 	if _silent:
 		return false
 	var now := Time.get_ticks_msec() / 1000.0
-	if now - float(_last.get(name, -100.0)) < COOLDOWN:
+	if now - float(_last.get(name, -100.0)) < float(LONG_COOLDOWN.get(name, COOLDOWN)):
 		return false
 	_last[name] = now
 	return true

@@ -83,6 +83,7 @@ func _build() -> void:
 	items.append(["Сохр.", func() -> void: sandbox.save_scene(), -1, "save"])
 	items.append(["Загр.", func() -> void: sandbox.load_scene(), -1, "load"])
 	items.append(["Инструмент", _cycle_tool, -1, "tool"])
+	items.append(["Оружие", _cycle_weapon, -1, "weapon"])
 
 	var rows := ceili(items.size() / float(COLS))
 	var panel := Vector2(CELL.x * COLS, CELL.y * rows)
@@ -222,6 +223,15 @@ func _refresh() -> void:
 func _toggle_ar() -> void:
 	if on_ar_toggle.is_valid():
 		on_ar_toggle.call()
+
+
+func _cycle_weapon() -> void:
+	var player = left.get_parent() if left != null else null
+	if player == null or not ("tools" in player):
+		return
+	var text: String = player.tools.cycle_weapon()
+	if "info" in player and player.info != null:
+		player.info.text = text
 
 
 ## Игрок — XROrigin3D, родитель левого контроллера; его tools и info используем напрямую.

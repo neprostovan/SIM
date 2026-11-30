@@ -11,13 +11,15 @@ Q — удалить, F — заморозить в воздухе
 T — стена из ящиков, Y — домино, R — очистить всё
 G — гравитация, Z — замедление времени, V — AR (камеры на ПК нет — фон чёрный)
 X — инструмент (хват/сварка/верёвка/мотор/…/провод), C — снять связи
+N — оружие (пистолет/АК-47/дробовик/снайперка/базука/гранатомёт), ЛКМ — огонь
+M — игра по сети (создать игру / подключиться по адресу)
 Электричество: X до «Провод», клик по A, клик по B (батарея → выключатель → лампа/двигатель); выключатель — ПКМ
 Пульт: батарея → корпус пульта (вход); провод от рычага/лампы канала N → потребитель; ПКМ по рычагу — канал, по красной кнопке — АВАРИЯ
 Телевизор/Монитор: провод от батареи, ПКМ — канал (помехи/таблица/камера/видео); Камера: провод к экрану; видео .ogv — в user://videos
 Комплект рыцаря + манекен = босс (бой под трек; продержись до конца или добей)
 P — сбросить кегли; Сиденье: ПКМ — сесть, Пробел — встать; Двигатель: ПКМ — вкл/выкл
 K — сохранить, L — загрузить, O — настройки, Ctrl+Z — отменить
-H или F1 — скрыть подсказку, J — скрыть весь HUD, Esc — отпустить курсор"""
+H или F1 — скрыть подсказку, J — скрыть весь HUD, F3 — счётчик кадров, Esc — отпустить курсор"""
 
 const CROSS_IDLE := Color(1, 1, 1, 0.8)
 const CROSS_AIM := Color(0.3, 1.0, 0.4)
@@ -31,6 +33,8 @@ var _player: Node
 var _settings_panel: Control
 var _panel_open := false
 var _toast: Label
+var _fps: Label
+var _fps_t := 0.0
 var _toast_tween: Tween
 
 
@@ -69,6 +73,14 @@ func _ready() -> void:
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast.modulate.a = 0.0
 
+	# счётчик кадров (F3): FPS, масштаб 3D и ступень автокачества
+	_fps = _make_label("", 16)
+	_fps.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_fps.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_fps.position += Vector2(-16, 12)
+	_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fps.visible = false
+
 	# «Показывать подсказки» из settings.gd: при старте и при изменении
 	var s = get_tree().get_first_node_in_group("settings")
 	if s:
@@ -79,6 +91,14 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _fps.visible:
+		_fps_t -= _delta / maxf(Engine.time_scale, 0.01)
+		if _fps_t <= 0.0:
+			_fps_t = 0.5
+			var qa := get_tree().current_scene.get_node_or_null("QualityAdapt") if get_tree().current_scene else null
+			var lvl: String = (" · автокачество %d" % qa.level) if qa and "level" in qa else ""
+			_fps.text = "%d FPS · 3D %d%%%s · предметов %d" % [Engine.get_frames_per_second(),
+					roundi(get_viewport().scaling_3d_scale * 100.0), lvl, get_tree().get_node_count_in_group("props")]
 	if _player == null or not is_instance_valid(_player):
 		_player = get_tree().get_first_node_in_group("player")
 		if _player == null:
@@ -107,6 +127,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		_help.visible = not _help.visible
 	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_O:
 		_toggle_settings()
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F3:
+		_fps.visible = not _fps.visible
+		_fps_t = 0.0
 	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_J:
 		# скрытый вместе с HUD, но «открытый» экран настроек оставлял бы курсор свободным
 		if visible and _settings_panel and _settings_panel.visible:
@@ -142,9 +165,9 @@ func set_status(text: String) -> void:
 	if text.begins_with("Инструмент:"):
 		_show_toast(text)
 		return
-	var changed := _status.text != text
+	# тост — и на повтор того же текста (второе «Сохранено», вторая «Отмена»): иначе действие будто не сработало
 	_status.text = text
-	if changed and not text.is_empty() and not text.begins_with("Предмет:"):
+	if not text.is_empty() and not text.begins_with("Предмет:"):
 		_show_toast(text)
 
 
