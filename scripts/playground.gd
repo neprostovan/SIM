@@ -215,9 +215,20 @@ static func _build_border(main: Node3D, out: Array[StaticBody3D]) -> void:
 	var t := 0.3
 	var half := 15.0 + t * 0.5
 	_box(main, out, Vector3(30.0 + t * 2.0, h, t), Vector3(0, h * 0.5, -half), Vector3.ZERO, CONCRETE)
-	_box(main, out, Vector3(30.0 + t * 2.0, h, t), Vector3(0, h * 0.5, half), Vector3.ZERO, CONCRETE)
-	_box(main, out, Vector3(t, h, 30.0), Vector3(-half, h * 0.5, 0), Vector3.ZERO, CONCRETE)
-	_box(main, out, Vector3(t, h, 30.0), Vector3(half, h * 0.5, 0), Vector3.ZERO, CONCRETE)
+	# юг, восток, запад: стена из двух кусков и заглушки GAP м посередине (группа "border_gap").
+	# Включённая трасса (race.gd) убирает заглушки — машины выезжают на неё; без трассы бортик сплошной.
+	const GAP := 6.0
+	var seg := (30.0 + t * 2.0 - GAP) * 0.5
+	var off := GAP * 0.5 + seg * 0.5
+	for sx in [-1.0, 1.0]:
+		_box(main, out, Vector3(seg, h, t), Vector3(sx * off, h * 0.5, half), Vector3.ZERO, CONCRETE)
+		_box(main, out, Vector3(t, h, seg), Vector3(-half, h * 0.5, sx * off), Vector3.ZERO, CONCRETE)
+		_box(main, out, Vector3(t, h, seg), Vector3(half, h * 0.5, sx * off), Vector3.ZERO, CONCRETE)
+	for plug: StaticBody3D in [
+			_box(main, out, Vector3(GAP, h, t), Vector3(0, h * 0.5, half), Vector3.ZERO, CONCRETE),
+			_box(main, out, Vector3(t, h, GAP), Vector3(-half, h * 0.5, 0), Vector3.ZERO, CONCRETE),
+			_box(main, out, Vector3(t, h, GAP), Vector3(half, h * 0.5, 0), Vector3.ZERO, CONCRETE)]:
+		plug.add_to_group("border_gap")
 
 
 ## Горка-трамплин с бортиками: поднимается к -Z.

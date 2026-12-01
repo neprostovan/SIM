@@ -8,6 +8,7 @@ extends VehicleBody3D
 
 const Parts := preload("res://scripts/vehicle_parts.gd")
 const Materials := preload("res://scripts/materials.gd")
+const Missions := preload("res://scripts/missions.gd")
 
 const ACCEL := 7.0 ## м/с² на ровном при полном газе
 const TOP_SPEED := 22.0 ## м/с — выше газ не добавляет
@@ -31,6 +32,9 @@ var _core := -1
 var _break_cd := 0.0
 var max_hit := 0.0 ## сильнейший удар (м/с) — для тестов
 var _prev_v := Vector3.ZERO
+var _odo := 0.0 ## м пробега с водителем, ещё не отправленные в задания
+var _air := 0.0 ## с — все колёса в воздухе
+var _alt_sent := 0.0
 
 static var _flame_mat: StandardMaterial3D
 static var _flame_mesh: CylinderMesh
@@ -175,6 +179,34 @@ func drive(steer: float, throttle: float, boost: bool) -> void:
 	controls = Vector3(clampf(steer, -1, 1), clampf(throttle, -1, 1), 1.0 if boost else 0.0)
 
 
+## Задания: пробег, прыжки (все колёса в воздухе), высота над полом.
+func _stunts(delta: float) -> void:
+	if not occupied:
+		_air = 0.0
+		return
+	_odo += Vector2(linear_velocity.x, linear_velocity.z).length() * delta
+	if _odo >= 10.0:
+		Missions.report(get_tree(), "drive_m", _odo)
+		_odo = 0.0
+	var touching := false
+	for w in _wheels:
+		if is_instance_valid(w) and w.is_in_contact():
+			touching = true
+			break
+	if not _wheels.is_empty() and not touching:
+		_air += delta
+	elif _air > 0.0:
+		if _air >= 0.6:
+			Missions.report(get_tree(), "air_time", _air)
+			var main = get_tree().current_scene
+			if main and main.has_signal("status_changed"):
+				main.status_changed.emit("Прыжок: %.1f с в воздухе!" % _air)
+		_air = 0.0
+	if global_position.y > _alt_sent + 1.0:
+		_alt_sent = floorf(global_position.y)
+		Missions.report(get_tree(), "car_altitude", global_position.y)
+
+
 func _physics_process(delta: float) -> void:
 	_break_cd -= delta
 	# удар: резкая потеря скорости (у Jolt импульсы контактов неточные). Рвём деталь с той стороны,
@@ -196,6 +228,7 @@ func _physics_process(delta: float) -> void:
 			if dv.length() > BREAK_DV * 2.0: # очень сильный удар — ещё одна
 				_break_near(global_transform * at)
 	_prev_v = linear_velocity
+	_stunts(delta)
 	var steer := controls.x if occupied else 0.0
 	var throttle := controls.y if occupied else 0.0
 	var fwd := -global_basis.z
@@ -277,6 +310,7 @@ func _break_near(world_pt: Vector3) -> void:
 func _detach(i: int) -> void:
 	var e: Array = _nodes[i]
 	_nodes.erase(i)
+	Missions.report(get_tree(), "car_parts_lost", 1)
 	var part := str(blueprint[i]["p"])
 	var vis: Node3D = e[0]
 	var xf := vis.global_transform
@@ -312,10 +346,8 @@ func _detach(i: int) -> void:
 	deb.global_transform = xf
 	deb.linear_velocity = linear_velocity + (xf.origin - global_position).normalized() * 2.0
 	deb.angular_velocity = Vector3(randf_range(-4, 4), randf_range(-4, 4), randf_range(-4, 4))
-	get_tree().create_timer(DEBRIS_TIME).timeout.connect(func() -> void:
-		if is_instance_valid(deb):
-			deb.remove_from_group("props")
-			deb.queue_free())
+	# связь с методом самого обломка: если его раньше убрали («Очистить»), Godot сам её снимет
+	get_tree().create_timer(DEBRIS_TIME).timeout.connect(deb.queue_free)
 
 
 # --- Для игрока (desktop_player.sit / _ride) ---

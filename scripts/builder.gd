@@ -10,6 +10,7 @@ extends Node3D
 const Parts := preload("res://scripts/vehicle_parts.gd")
 const Vehicle := preload("res://scripts/vehicle.gd")
 const Tools := preload("res://scripts/tools.gd")
+const Missions := preload("res://scripts/missions.gd")
 
 const SAVE_PATH := "user://vehicle_blueprint.json"
 const PICK_LAYER := 1 << 19 ## свой слой физики: луч курсора видит только детали чертежа
@@ -387,6 +388,7 @@ func launch() -> VehicleBody3D:
 	if sandbox.history:
 		sandbox.history.record_spawned([v] + items)
 	launched.emit(v)
+	Missions.report(get_tree(), "car_built", 1)
 	return v
 
 

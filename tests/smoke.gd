@@ -1,4 +1,5 @@
 extends SceneTree
+const UserGuard := preload("res://tests/user_guard.gd")
 ## Дымовой тест: запускает игру без окна и прогоняет основные действия.
 ## Запуск:  godot --headless -s res://tests/smoke.gd            (ПК-режим)
 ##          godot --headless -s res://tests/smoke.gd -- --touch (сенсорный режим)
@@ -57,6 +58,7 @@ func _link_census() -> Dictionary:
 
 
 func _run() -> void:
+	UserGuard.backup()
 	change_scene_to_file("res://main.tscn")
 	await _frames(30)
 	main = current_scene as Node3D
@@ -285,4 +287,5 @@ func _run() -> void:
 	await _frames(30)
 
 	print("SMOKE OK")
+	UserGuard.restore()
 	quit()

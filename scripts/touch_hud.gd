@@ -133,6 +133,12 @@ func _ready() -> void:
 	_toggle_label = _add_button(solo, "☰ Ещё", _toggle_more, TOGGLE_SIZE, 22)
 	_more_toggle = _buttons.back()
 
+	_add_button(_more, "Задания", func() -> void:
+		_more_open = false
+		_update_visibility()
+		if player.sandbox.missions:
+			player.sandbox.missions.toggle_list()
+	, MORE_SIZE)
 	_add_button(_more, "Мастерская", func() -> void:
 		_more_open = false
 		player.toggle_build_mode()

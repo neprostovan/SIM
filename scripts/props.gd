@@ -22,7 +22,8 @@ const PYRO := preload("res://scripts/pyro.gd")
 const Bee := preload("res://scripts/bee.gd")
 const EXTRA := preload("res://scripts/extra_props.gd")
 const BACTERIA := preload("res://scripts/bacteria.gd")
-const KINDS: Array[String] = ["box", "ball", "cylinder", "plank", "bouncy", "heavy", "bomb", "crate", "bottle", "pane", "thruster", "seat", "super_balloon", "ragdoll", "car", "balloon", "seesaw", "fan", "sheet", "battery", "switch", "lamp", "control_panel", "tv", "monitor", "camera", "radio", "flashbang", "firecracker", "firework", "spinner", "garlic", "knight_kit", "sand", "bees", "ramp", "trampoline", "cone", "barrel", "tire", "brick", "watermelon", "anvil", "bacteria"]
+const CANNON := preload("res://scripts/cannon.gd")
+const KINDS: Array[String] = ["box", "ball", "cylinder", "plank", "bouncy", "heavy", "bomb", "crate", "bottle", "pane", "thruster", "seat", "super_balloon", "ragdoll", "car", "balloon", "seesaw", "fan", "sheet", "battery", "switch", "lamp", "control_panel", "tv", "monitor", "camera", "radio", "flashbang", "firecracker", "firework", "spinner", "garlic", "knight_kit", "sand", "bees", "ramp", "trampoline", "cone", "barrel", "tire", "brick", "watermelon", "anvil", "cannon", "house", "crate_tower", "barrel_pyramid", "bacteria"]
 const NAMES := {
 	"box": "Ящик",
 	"ball": "Мяч",
@@ -69,6 +70,13 @@ const NAMES := {
 	"watermelon": "Арбуз",
 	"anvil": "Наковальня",
 	"bacteria": "Бактерия (босс)",
+	"cannon": "Пушка",
+	"house": "Кирпичный дом",
+	"crate_tower": "Башня из ящиков",
+	"barrel_pyramid": "Пирамида бочек",
+	"house_brick": "Кирпич дома",
+	"roof_board": "Доска крыши",
+	"cannonball": "Ядро",
 }
 ## Звук удара для sfx.gd; всё, чего нет в списке, — "wood".
 const SOUNDS := {"ball": "ball", "bouncy": "bouncy", "heavy": "metal", "bomb": "metal"}
@@ -183,6 +191,19 @@ static func spawn(parent: Node, kind: String, pos: Vector3, basis: Basis = Basis
 		return Garlic.grain(parent, pos) # один чесночок (горсть сыплет main.spawn через Garlic.pour)
 	if kind == "bees":
 		return Bee.spawn_one(parent, pos) # одна пчела (рой — main.spawn через Bee.swarm)
+	if kind == "cannon":
+		var cn: RigidBody3D = CANNON.new()
+		cn.transform = Transform3D(basis, pos)
+		parent.add_child(cn)
+		var cns = parent.get_tree().get_first_node_in_group("sfx")
+		if cns:
+			cns.attach(cn, "metal")
+		return cn
+	if kind == "cannonball":
+		return CANNON.ball(parent, pos)
+	if kind == "house_brick" or kind == "roof_board": # кирпичи построек (structures.gd) — при загрузке сохранения
+		var st: GDScript = load("res://scripts/structures.gd")
+		return st.brick(parent, Transform3D(basis, pos), st.ROOF if kind == "roof_board" else Vector3.ZERO, kind)
 	if kind == "bacteria": # босс (bacteria.gd): один на сцене, появляется не вплотную к игроку
 		var tree := parent.get_tree()
 		if tree.get_first_node_in_group("boss") != null:

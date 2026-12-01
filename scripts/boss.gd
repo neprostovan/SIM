@@ -7,6 +7,7 @@ extends RigidBody3D
 
 const Materials := preload("res://scripts/materials.gd")
 const Meshes := preload("res://scripts/meshes.gd")
+const Missions := preload("res://scripts/missions.gd")
 
 const MUSIC := "res://music/credits_song_bossfight_remix.mp3"
 const BOSS_NAME := "РЫЦАРЬ-МАНЕКЕН"
@@ -812,6 +813,7 @@ func take_damage(amount: float, _from := Vector3.ZERO) -> void:
 	if phase == 1 and hp <= HP_MAX * 0.5:
 		_enter_phase2()
 	if hp <= 0.0:
+		Missions.report(get_tree(), "boss_knight", 1)
 		_die("ПОБЕДА!", true)
 
 

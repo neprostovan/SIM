@@ -231,6 +231,7 @@ func smash() -> void:
 	if _broken or not is_inside_tree():
 		return
 	_broken = true
+	load("res://scripts/missions.gd").report(get_tree(), "destroy", 1)
 	var _mm = get_tree().get_first_node_in_group("memes")
 	if _mm:
 		_mm.play_at("probitie", global_position) # «есть пробитие»

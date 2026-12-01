@@ -1,4 +1,5 @@
 extends SceneTree
+const UserGuard := preload("res://tests/user_guard.gd")
 ## Снимки экрана мастерской и новых предметов: godot --path . -s res://tests/shots.gd -- --out=папка
 
 var out := "user://"
@@ -22,6 +23,7 @@ func _shot(name: String) -> void:
 
 
 func _run() -> void:
+	UserGuard.backup()
 	change_scene_to_file("res://main.tscn")
 	await _frames(40)
 	var main := current_scene as Node3D
@@ -31,7 +33,6 @@ func _run() -> void:
 			player = c
 	player.global_position = Vector3(20, 0.1, 25)
 	player.rotation.y = PI * 0.5
-	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://vehicle_blueprint.json"))
 	player.toggle_build_mode()
 	await _frames(5)
 	var b = player.builder
@@ -65,4 +66,5 @@ func _run() -> void:
 		x += 1.2 if k != "ramp" else 2.0
 	await _frames(60)
 	await _shot("3_items")
+	UserGuard.restore()
 	quit()

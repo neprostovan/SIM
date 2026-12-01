@@ -14,6 +14,8 @@ const Contraptions := preload("res://scripts/contraptions.gd")
 const Quality := preload("res://scripts/quality.gd")
 const Playground := preload("res://scripts/playground.gd")
 const Challenges := preload("res://scripts/challenges.gd")
+const Missions := preload("res://scripts/missions.gd")
+const Race := preload("res://scripts/race.gd")
 const Fan := preload("res://scripts/fan.gd")
 const Water := preload("res://scripts/water.gd")
 const Settings := preload("res://scripts/settings.gd")
@@ -25,6 +27,7 @@ const Power := preload("res://scripts/power.gd")
 const Sand := preload("res://scripts/sand.gd")
 const Garlic := preload("res://scripts/garlic.gd")
 const Bee := preload("res://scripts/bee.gd")
+const Structures := preload("res://scripts/structures.gd")
 const Net := preload("res://scripts/net.gd")
 const GRID_SHADER := """
 shader_type spatial;
@@ -110,6 +113,8 @@ var kind_index := 0
 var max_props := 300 # уточняется в Quality.apply под платформу
 var sun: DirectionalLight3D
 var challenges: Challenges
+var missions: Missions
+var race: Race
 var water: Water
 var settings: Settings
 var history: History
@@ -238,7 +243,7 @@ func spawn(kind: String, pos: Vector3, rot: Basis = Basis(), record := true) -> 
 		return null
 	var list := get_tree().get_nodes_in_group("props")
 	# составные конструкции добавляют сразу несколько тел — освобождаем место под все
-	var need: int = {"ragdoll": 11, "seesaw": 2, "sand": Sand.count(), "garlic": Garlic.count(), "bees": Bee.count()}.get(kind, 1)
+	var need: int = {"ragdoll": 11, "seesaw": 2, "sand": Sand.count(), "garlic": Garlic.count(), "bees": Bee.count()}.get(kind, Structures.count(kind) if kind in Structures.KINDS else 1)
 	if list.size() + need > max_props:
 		# сначала вытесняем обломки (осколки, доски ломких ящиков — они и так скоро исчезнут),
 		# и только потом старые предметы: иначе пачка взорванных ящиков стирала кегли и стену
@@ -259,7 +264,7 @@ func spawn(kind: String, pos: Vector3, rot: Basis = Basis(), record := true) -> 
 		i += 1
 	# наземные конструкции ставим только с поворотом вокруг вертикали
 	# (в XR rot — наклонённый базис контроллера: опора качелей/вентилятор ушли бы в пол)
-	if kind in ["ragdoll", "car", "seesaw", "fan", "control_panel", "tv", "monitor", "firework", "spinner", "ramp", "trampoline", "cone", "anvil"]:
+	if kind in ["ragdoll", "car", "seesaw", "fan", "control_panel", "tv", "monitor", "firework", "spinner", "ramp", "trampoline", "cone", "anvil", "cannon", "house", "crate_tower", "barrel_pyramid"]:
 		rot = _yaw_only(rot)
 	if kind in ["ramp", "trampoline"]:
 		pos = _ground_below(pos)
@@ -287,6 +292,11 @@ func spawn(kind: String, pos: Vector3, rot: Basis = Basis(), record := true) -> 
 			if record:
 				history.record_spawned(snaps)
 			return snaps[0]
+		"house", "crate_tower", "barrel_pyramid":
+			var built := Structures.build(kind, props_root, _ground_below(pos), rot)
+			if record:
+				history.record_spawned(built)
+			return built[0] if not built.is_empty() else null
 		"bees":
 			var bees := Bee.swarm(props_root, pos)
 			if record:
@@ -449,6 +459,7 @@ func toggle_slowmo() -> void:
 ## остаются реальная комната и предметы. camera_bg — фон рисует слой камеры телефона.
 func set_ar(on: bool, camera_bg := false) -> void:
 	challenges.set_ar(on)
+	race.set_ar(on)
 	water.set_ar(on)
 	floor_mesh.material_override = _shadow_catcher if on else _grid_material
 	if on and camera_bg:
@@ -648,6 +659,13 @@ func _build_world() -> void:
 	challenges.name = "Challenges"
 	add_child(challenges)
 	challenges.setup(self)
+	race = Race.new() # гоночная трасса вокруг площадки
+	race.name = "Race"
+	add_child(race)
+	race.setup()
+	missions = Missions.new() # задания и звания (панель справа сверху, J — список)
+	missions.name = "Missions"
+	add_child(missions)
 	water = Water.new()
 	water.name = "Water"
 	add_child(water)

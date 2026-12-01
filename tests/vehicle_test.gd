@@ -1,4 +1,5 @@
 extends SceneTree
+const UserGuard := preload("res://tests/user_guard.gd")
 ## Мастерская и машины: godot --headless -s res://tests/vehicle_test.gd
 ## Успех — «VEHICLE OK» и нет «ERROR».
 
@@ -16,6 +17,7 @@ func _frames(n: int) -> void:
 
 
 func _run() -> void:
+	UserGuard.backup()
 	change_scene_to_file("res://main.tscn")
 	await _frames(30)
 	main = current_scene as Node3D
@@ -24,7 +26,7 @@ func _run() -> void:
 			player = c
 	player.global_position = Vector3(25, 0.1, 30)
 	player.rotation.y = PI * 0.5 # смотрим на -X: впереди пусто
-	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://vehicle_blueprint.json"))
+	main.missions.reset_all()
 
 	# мастерская: чертёж по умолчанию + ускоритель сзади и крылья
 	player.toggle_build_mode()
@@ -96,6 +98,24 @@ func _run() -> void:
 	if v.linear_velocity.length() < sp0 + 2.0:
 		push_error("vehicle: ускоритель не разгоняет")
 
+	# гоночная трасса: проводим машину через ворота по порядку
+	var race = main.race
+	if race.is_on():
+		push_error("race: трасса должна быть выключена по умолчанию")
+	main.settings.set_value("race_track", true)
+	await _frames(2)
+	var gates: Array = race.GATES
+	for k in gates.size() + 1:
+		var gi: int = k % gates.size()
+		var dir: Vector3 = race._dir_at(gi)
+		v.global_transform = Transform3D(Basis.looking_at(dir, Vector3.UP), gates[gi] - dir * 3.0 + Vector3.UP * 0.6)
+		v.linear_velocity = dir * 8.0
+		await _frames(40)
+	print("[veh] трасса: ", race.debug_state(), " заданий выполнено ", main.missions.done_count())
+	if not main.missions.is_done("race_lap"):
+		push_error("race: круг не засчитан")
+	main.settings.set_value("race_track", false)
+	await _frames(10)
 	# авария: в бетонную стену на скорости
 	var parts_before: int = v.get_meta("blueprint").size()
 	var wall := StaticBody3D.new()
@@ -166,4 +186,5 @@ func _run() -> void:
 	main.clear_all()
 	await _frames(5)
 	print("VEHICLE OK")
+	UserGuard.restore()
 	quit()

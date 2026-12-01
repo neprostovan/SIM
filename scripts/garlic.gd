@@ -7,6 +7,7 @@ extends RigidBody3D
 
 const Materials := preload("res://scripts/materials.gd")
 const Meshes := preload("res://scripts/meshes.gd")
+const Missions := preload("res://scripts/missions.gd")
 
 const RADIUS := 0.022
 const MASS := 0.03
@@ -98,6 +99,7 @@ func explode() -> void:
 	_done = true
 	var pos := global_position
 	var tree := get_tree()
+	Missions.report(tree, "garlic", 1)
 	var sfx = tree.get_first_node_in_group("sfx")
 	if sfx:
 		sfx.play("snap", pos, randf_range(0.7, 1.0))

@@ -1,4 +1,5 @@
 extends SceneTree
+const UserGuard := preload("res://tests/user_guard.gd")
 ## Снимок босса «Бактерия»: godot --path . -s res://tests/shot_bacteria.gd -- --out=папка
 var out := "user://"
 func _initialize() -> void:
@@ -10,6 +11,7 @@ func _frames(n: int) -> void:
 	for i in n:
 		await process_frame
 func _run() -> void:
+	UserGuard.backup()
 	change_scene_to_file("res://main.tscn")
 	await _frames(40)
 	var main := current_scene as Node3D
@@ -32,4 +34,5 @@ func _run() -> void:
 	await _frames(3)
 	await RenderingServer.frame_post_draw
 	root.get_viewport().get_texture().get_image().save_png(out.path_join("4_bacteria.png"))
+	UserGuard.restore()
 	quit()

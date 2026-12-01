@@ -12,6 +12,7 @@ extends RigidBody3D
 const Materials := preload("res://scripts/materials.gd")
 const Meshes := preload("res://scripts/meshes.gd")
 const Bomb := preload("res://scripts/bomb.gd")
+const Missions := preload("res://scripts/missions.gd")
 
 const KINDS := ["ramp", "trampoline", "cone", "barrel", "tire", "brick", "watermelon", "anvil"]
 const BREAK_DECEL := {"barrel": 9.0, "watermelon": 5.0} ## м/с потери скорости при касании
@@ -291,6 +292,7 @@ func explode() -> void:
 		smash()
 		return
 	_done = true
+	Missions.report(get_tree(), "barrel", 1)
 	var ex: Array[RID] = [get_rid()]
 	Bomb.detonate(self, global_position, ex, 5.0, 16.0)
 	remove_from_group("props")
@@ -309,6 +311,7 @@ func smash() -> void:
 	_done = true
 	var pos := global_position
 	var tree := get_tree()
+	Missions.report(tree, "melon", 1)
 	var sfx = tree.get_first_node_in_group("sfx")
 	if sfx:
 		sfx.play("impact", pos, 1.0)
@@ -336,9 +339,6 @@ func smash() -> void:
 		b.global_position = pos + dir * 0.1
 		b.linear_velocity = linear_velocity * 0.5 + dir * randf_range(1.5, 3.5)
 		b.angular_velocity = dir.cross(Vector3.UP) * 8.0
-		tree.create_timer(10.0).timeout.connect(func() -> void:
-			if is_instance_valid(b):
-				b.remove_from_group("props")
-				b.queue_free())
+		tree.create_timer(10.0).timeout.connect(b.queue_free)
 	remove_from_group("props")
 	queue_free()

@@ -15,6 +15,7 @@ extends Node
 ##   sfx:              громкость эффектов: get_value("sfx_volume") (мастер применяется здесь сам)
 ##   hud (ПК):         клавиша O: panel = settings.make_panel(); canvas.add_child(panel); panel.visible = not panel.visible
 ##   touch_hud:        кнопка «Настройки» в меню «Ещё» — открывает ту же панель (make_panel() один раз, затем visible)
+##   race_track:       race.gd — гоночная трасса вокруг площадки (по умолчанию выкл: прежняя карта)
 ##   show_help:        читает hud/touch_hud при старте, чтобы показать или скрыть подсказки
 
 signal changed(key: String, value)
@@ -37,6 +38,7 @@ const DEFAULTS := {
 	"xr_move_speed": 2.0,
 	"quality_override": "auto",
 	"show_help": true,
+	"race_track": false,
 }
 
 ## Диапазоны числовых ключей: [мин, макс]
@@ -189,6 +191,7 @@ func make_panel() -> Control:
 	_add_check(box, "VR: плавный поворот", "xr_smooth_turn")
 	_add_option(box, "Качество графики", "quality_override", QUALITY_LABELS, QUALITY_MODES)
 	_add_check(box, "Показывать подсказки", "show_help")
+	_add_check(box, "Гоночная трасса вокруг площадки", "race_track")
 
 	var close := Button.new()
 	close.text = "Закрыть"

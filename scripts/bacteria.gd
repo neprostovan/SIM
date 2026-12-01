@@ -8,6 +8,7 @@ extends RigidBody3D
 ## Без meta "kind": не сохраняется. Один босс на сцене (группа "boss").
 
 const Materials := preload("res://scripts/materials.gd")
+const Missions := preload("res://scripts/missions.gd")
 
 const MUSIC := "res://music/7weeksAND3days.mp3"
 const BOSS_NAME := "БАКТЕРИЯ"
@@ -49,6 +50,7 @@ var _lunge_dir := Vector3.ZERO
 var _anim := 0.0
 var _twitch_t := 0.0
 var _fear := 0.0
+var _survive := 0.0 ## с рядом с ней, ещё не отправленные в задания
 var _main: Node
 var _fx: Node
 var _sfx: Node
@@ -712,6 +714,11 @@ func _physics_process(delta: float) -> void:
 	_t += delta
 	_animate(delta)
 	_update_fear(delta)
+	if _fear > 0.45 and _state != "dead" and _state != "intro" and not _player_dead():
+		_survive += delta
+		if _survive >= 1.0:
+			Missions.report(get_tree(), "bacteria_time", _survive)
+			_survive = 0.0
 	_update_lights(delta)
 	_update_ui(delta)
 	if global_position.y < -20.0: # упала за край — возвращаем к игроку
@@ -819,6 +826,7 @@ func _glitch_to(to: Vector3) -> void:
 
 func _die() -> void:
 	_go("dead")
+	Missions.report(get_tree(), "boss_bacteria", 1)
 	_hint.text = ""
 	_screech_now(4.0)
 	_flicker = 1.5

@@ -31,6 +31,7 @@ const SPIN_LIFT_AFTER := 0.6 ## с на земле, потом взлёт
 const SPIN_LIFT := 1.15 ## подъёмная сила в долях веса
 const SPENT_TIME := 5.0 ## с — огарок лежит, потом исчезает
 const Bee := preload("res://scripts/bee.gd")
+const Missions := preload("res://scripts/missions.gd")
 
 const BURST_COLORS: Array[Color] = [Color(1.0, 0.25, 0.2), Color(0.3, 1.0, 0.35), Color(0.35, 0.55, 1.0),
 		Color(1.0, 0.85, 0.25), Color(1.0, 0.35, 0.95), Color(0.3, 1.0, 1.0)]
@@ -265,6 +266,7 @@ static func bang(node: Node3D, pos: Vector3, radius: float, power: float, exclud
 ## Салют: цветной шар искр, вспышка, хлопок и треск следом.
 func _firework_burst() -> void:
 	_done = true
+	Missions.report(get_tree(), "firework", 1)
 	var pos := global_position
 	var c := BURST_COLORS[randi() % BURST_COLORS.size()]
 	var tree := get_tree()

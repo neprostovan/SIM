@@ -1,8 +1,10 @@
 extends Node3D
+##
 ## Игровые цели: очки за попадание в мишень и счётчик сбитых кеглей.
 ## Узел должен стоять в начале координат мира (позиции заданы в мировых координатах).
 
 ## Мишень: центр колец (стена z=-14.2, толщина 0.4 → лицевая сторона z=-14.0; кольца на высоте 1.8+0.3).
+const Missions := preload("res://scripts/missions.gd")
 const TARGET_CENTER := Vector3(0.0, 2.1, -14.2)
 const TARGET_VOLUME := Vector3(5.0, 3.6, 0.4)
 const TARGET_VOLUME_Z := -13.7
@@ -148,6 +150,8 @@ func _on_target_entered(body: Node3D) -> void:
 			break
 	_score += pts
 	_last_points = pts
+	if pts > 0:
+		Missions.report(get_tree(), "target_points", pts)
 	if pts > 0 and pts < 10:
 		var _ml = get_tree().get_first_node_in_group("memes")
 		if _ml:
@@ -228,6 +232,7 @@ func _update_pins() -> void:
 	_pins_label.text = "Кегли: сбито %d/%d" % [down, total]
 	if down >= total and not _strike_given:
 		_strike_given = true
+		Missions.report(get_tree(), "strike", 1)
 		var _ms = get_tree().get_first_node_in_group("memes")
 		if _ms:
 			_ms.play("sigma") # страйк — смех сигма-кота

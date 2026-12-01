@@ -1,4 +1,5 @@
 extends SceneTree
+const UserGuard := preload("res://tests/user_guard.gd")
 ## Босс «Бактерия»: godot --headless -s res://tests/bacteria_test.gd → «BACTERIA OK», без «ERROR».
 
 func _initialize() -> void:
@@ -11,6 +12,7 @@ func _frames(n: int) -> void:
 
 
 func _run() -> void:
+	UserGuard.backup()
 	change_scene_to_file("res://main.tscn")
 	await _frames(30)
 	var main := current_scene as Node3D
@@ -67,4 +69,5 @@ func _run() -> void:
 	if AudioServer.get_bus_index(&"BacteriaMusic") >= 0:
 		push_error("bacteria: аудиошина осталась")
 	print("BACTERIA OK")
+	UserGuard.restore()
 	quit()

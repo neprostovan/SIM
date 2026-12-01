@@ -7,6 +7,7 @@ const PhoneVR := preload("res://scripts/phone_vr.gd")
 const Tools := preload("res://scripts/tools.gd")
 const Weapons := preload("res://scripts/weapons.gd")
 const Builder := preload("res://scripts/builder.gd")
+const Missions := preload("res://scripts/missions.gd")
 
 const SPEED := 4.5
 const SPRINT := 8.0
@@ -23,6 +24,8 @@ var hold_rot := Basis()
 var tools := Tools.new()
 var weapons: Weapons
 var _air_speed := 0.0 ## скорость падения перед приземлением
+var _air_from := 0.0 ## высота, с которой оторвались от пола
+var _air_top := 0.0
 var _step_t := 0.6
 var fire_held := false ## спуск зажат (ЛКМ / кнопка): автомат стреляет, пока держат
 ## Предмет группы "props" под прицелом в пределах REACH (читает hud.gd).
@@ -285,12 +288,22 @@ func _physics_process(delta: float) -> void:
 			_drive_held(t, delta)
 		return
 	if not is_on_floor():
+		if _air_speed <= 0.0 and _air_top <= _air_from:
+			_air_from = global_position.y
+		_air_top = maxf(_air_top, global_position.y)
 		velocity.y -= GRAVITY * delta
 		_air_speed = -velocity.y
 		# упал за край пола и летит в бездну (пол на высоте 0) — крик
 		if global_position.y < -2.0 and velocity.y < -3.0 and sandbox and sandbox.memes:
 			sandbox.memes.play("scream")
-	elif _air_speed > 0.0:
+	elif _air_top > _air_from + 1.0:
+		Missions.report(get_tree(), "player_height", _air_top - _air_from)
+		_air_top = global_position.y
+		_air_from = global_position.y
+	if is_on_floor():
+		_air_top = global_position.y
+		_air_from = global_position.y
+	if is_on_floor() and _air_speed > 0.0:
 		if _air_speed > 5.0:
 			_sfx("land", global_position, clampf(_air_speed / 12.0, 0.3, 1.0)) # приземление
 		_air_speed = 0.0

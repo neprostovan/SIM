@@ -41,6 +41,7 @@ func explode() -> void:
 ## (weapons.gd); player_dmg > 0 — урон игрокам и боссу в эпицентре (у обычной бомбы 0: песочница).
 static func detonate(node: Node3D, pos: Vector3, exclude: Array[RID], radius := RADIUS, power := POWER, player_dmg := 0.0) -> void:
 	var tree := node.get_tree()
+	load("res://scripts/missions.gd").report(tree, "destroy", 2)
 	var q := PhysicsShapeQueryParameters3D.new()
 	var sphere := SphereShape3D.new()
 	sphere.radius = radius
